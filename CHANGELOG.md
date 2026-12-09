@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-10
+
 ### Added
 - Tạo pack Outline độc lập, có Sticker và UI theo hai cách gắn tại chỗ hoặc drawer nhóm.
 - Tách interface màu, capture và membership; runtime override không sửa defaults và capture cũ không được hiện lại sau thay nhóm.

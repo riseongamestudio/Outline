@@ -1,6 +1,6 @@
 # Đóng góp cho Outline
 
-Tác giả và reviewer đọc [quy trình RiseOn](https://github.com/riseongamestudio/upm/blob/5c0001772db4b8fa07e51893418aa6e69e7e14b4/CONTRIBUTING.md).
+Tác giả và reviewer đọc [quy trình RiseOn](https://github.com/riseongamestudio/upm/blob/f2dcb42dfeb35108ad7bb104513df4f76eb5b317/CONTRIBUTING.md).
 Tooling và CI pin cùng SHA `5c0001772db4b8fa07e51893418aa6e69e7e14b4`; bootstrap kiểm digest trước khi chạy.
 
 ```text
