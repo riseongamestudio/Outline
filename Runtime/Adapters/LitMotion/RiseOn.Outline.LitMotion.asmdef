@@ -1,0 +1,26 @@
+{
+    "name": "RiseOn.Outline.LitMotion",
+    "rootNamespace": "RiseOn.Outline.LitMotion",
+    "references": [
+        "RiseOn.Outline",
+        "LitMotion"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "ODIN_INSPECTOR",
+        "OUTLINE_SUPPORT_LITMOTION"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.annulusgames.lit-motion",
+            "expression": "2.0.0",
+            "define": "OUTLINE_SUPPORT_LITMOTION"
+        }
+    ],
+    "noEngineReferences": false
+}

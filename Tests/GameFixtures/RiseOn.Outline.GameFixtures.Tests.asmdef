@@ -1,0 +1,32 @@
+{
+  "name": "RiseOn.Outline.GameFixtures.Tests",
+  "rootNamespace": "RiseOn.Outline.GameFixtures.Tests",
+  "references": [
+    "RiseOn.Outline",
+    "RiseOn.Outline2D",
+    "spine-unity",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "RiseOn.Outline.RenderTests",
+    "RiseOn.Utils"
+  ],
+  "defineConstraints": [
+    "ODIN_INSPECTOR",
+    "OUTLINE_SUPPORT_TEST_SPINE",
+    "OUTLINE_SUPPORT_TEST_REFERENCE"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.esotericsoftware.spine.spine-unity",
+      "expression": "[3.8.0,3.9.0)",
+      "define": "OUTLINE_SUPPORT_TEST_SPINE"
+    },
+    {
+      "name": "com.riseon.outline2d",
+      "expression": "3.0.0",
+      "define": "OUTLINE_SUPPORT_TEST_REFERENCE"
+    }
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

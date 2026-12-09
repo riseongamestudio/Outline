@@ -1,0 +1,26 @@
+{
+  "name": "RiseOn.Outline.RenderTests",
+  "rootNamespace": "RiseOn.Outline.RenderTests",
+  "references": [
+    "RiseOn.Outline",
+    "RiseOn.Outline2D",
+    "UnityEngine.UI",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "RiseOn.Utils",
+    "Unity.RenderPipelines.Core.Runtime"
+  ],
+  "defineConstraints": [
+    "ODIN_INSPECTOR",
+    "OUTLINE_SUPPORT_TEST_REFERENCE"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.riseon.outline2d",
+      "expression": "3.0.0",
+      "define": "OUTLINE_SUPPORT_TEST_REFERENCE"
+    }
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

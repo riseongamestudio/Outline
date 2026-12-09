@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "repository": "riseongamestudio/Outline",
+  "packages": [
+    {
+      "name": "com.riseon.outline",
+      "path": ".",
+      "namespace": "RiseOn.Outline"
+    }
+  ]
+}

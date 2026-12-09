@@ -1,0 +1,22 @@
+{
+  "name": "RiseOn.Outline.Tests",
+  "rootNamespace": "RiseOn.Outline.Tests",
+  "references": [
+    "RiseOn.Outline",
+    "RiseOn.Outline.Editor",
+    "UnityEngine.UI",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Core.Editor",
+    "Unity.RenderPipelines.Universal.2D.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "defineConstraints": [
+    "ODIN_INSPECTOR"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "RiseOn.Outline.Editor",
+  "rootNamespace": "RiseOn.Outline.Editor",
+  "references": [
+    "RiseOn.Outline",
+    "RiseOn.Utils.Editor",
+    "Unity.RenderPipelines.Core.Runtime",
+    "Unity.RenderPipelines.Core.Editor",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "Unity.RenderPipelines.Universal.Editor",
+    "UnityEngine.UI",
+    "Unity.RenderPipelines.Universal.2D.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "defineConstraints": [
+    "ODIN_INSPECTOR"
+  ]
+}
