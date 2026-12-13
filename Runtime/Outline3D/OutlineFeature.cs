@@ -251,7 +251,7 @@ namespace RiseOn.Outline {
                 internal MaskKey maskKey;
                 internal FieldKey fieldKey;
                 internal ulong generation;
-                internal bool maskExecuted, fieldExecuted, wide, always, backbuffer, outputFlipped;
+                internal bool maskExecuted, fieldExecuted, wide, separable, always, backbuffer, outputFlipped;
                 internal int width, height, msaa, seedPasses, jumpPasses;
                 internal float radius;
                 internal Rect output, work;
@@ -269,7 +269,7 @@ namespace RiseOn.Outline {
                 internal void Complete() {
                     if (owner == null || !owner.isActiveAndEnabled) return;
                     var stats = new RenderDiagnostics(maskExecuted, fieldExecuted, wide, !always, width, height, seedPasses, jumpPasses, radius, output, work, backbuffer, outputFlipped);
-                    owner.Report(OutlineStatus.Ready, "Single-sample " + maskFormat + "; " + (always ? "depth-free" : "sampled target depth " + depthFormat + "; live scene depth") + "; MSAA " + msaa + "; render " + width + "x" + height + "; radius " + radius + (wide ? "; JFA" : "; disk") + "; mask " + (maskExecuted ? "rebuilt" : "hit") + "; field " + (fieldExecuted ? "rebuilt" : fieldFormat != GraphicsFormat.None ? "hit" : "direct") + "; seed passes " + seedPasses + "; jump passes " + jumpPasses + "; work pixels " + (long)(work.width * work.height) + "; processed seed pixels " + stats.SeedPixels + "; output pixels " + (long)(output.width * output.height) + "; field format " + fieldFormat + "; backbuffer " + backbuffer + "; output UV flipped " + outputFlipped + "; lifetime " + (OutlineRenderingLifetime.IsTrusted ? "tracked" : "quarantined"));
+                    owner.Report(OutlineStatus.Ready, "Single-sample " + maskFormat + "; " + (always ? "depth-free" : "sampled target depth " + depthFormat + "; live scene depth") + "; MSAA " + msaa + "; render " + width + "x" + height + "; radius " + radius + (separable ? "; exact rows" : wide ? "; JFA" : "; disk") + "; mask " + (maskExecuted ? "rebuilt" : "hit") + "; field " + (fieldExecuted ? "rebuilt" : fieldFormat != GraphicsFormat.None ? "hit" : "direct") + "; seed passes " + seedPasses + "; jump passes " + jumpPasses + "; work pixels " + (long)(work.width * work.height) + "; processed seed pixels " + stats.SeedPixels + "; output pixels " + (long)(output.width * output.height) + "; field format " + fieldFormat + "; backbuffer " + backbuffer + "; output UV flipped " + outputFlipped + "; lifetime " + (OutlineRenderingLifetime.IsTrusted ? "tracked" : "quarantined"));
                     NotifyRendered(owner, stats);
                 }
             }
@@ -330,11 +330,14 @@ namespace RiseOn.Outline {
                     var coverageFormat = Supports(GraphicsFormat.R32_SFloat) ? GraphicsFormat.R32_SFloat : Supports(GraphicsFormat.R32G32B32A32_SFloat) ? GraphicsFormat.R32G32B32A32_SFloat : GraphicsFormat.None;
                     var cached = group.CacheMode is not OutlineCacheMode.EveryRender;
                     var fieldFormat = cached ? always ? coverageFormat : wide ? seedFormat : GraphicsFormat.None : GraphicsFormat.None;
+                    // Beyond six texels every candidate has zero coverage for radius <= 6.5.
+                    // Live-depth groups still need seed coordinates for occlusion tests.
+                    var separable = always && wide && radius <= 6.5f && jfa.passCount >= 4 && coverageFormat != GraphicsFormat.None;
                     var output = group.ConservativeRoi ? OutlineRoi.Conservative(camera, bounds, width, height, radius) : new Rect(0, 0, width, height);
                     if (output.width <= 0 || output.height <= 0) { group.Report(OutlineStatus.NotVisible, "The conservative output region is empty."); continue; }
-                    var work = OutlineRoi.Expand(output, wide ? OutlineRoi.JumpHalo(radius, width, height) : Mathf.CeilToInt(radius + .5f), width, height);
+                    var work = OutlineRoi.Expand(output, separable ? 6 : wide ? OutlineRoi.JumpHalo(radius, width, height) : Mathf.CeilToInt(radius + .5f), width, height);
                     var layout = new Layout(width, height, descriptor.msaaSamples, format, sampledDepthFormat, depthFormat, fieldFormat, descriptor.graphicsFormat);
-                    var record = new Record { owner = group, maskKey = new MaskKey(viewProjection, group, revision, elements), wide = wide, always = always, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = format, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
+                    var record = new Record { owner = group, maskKey = new MaskKey(viewProjection, group, revision, elements), wide = wide, separable = separable, always = always, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = format, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
                     var redraw = true; var rebuild = fieldFormat != GraphicsFormat.None;
                     if (cached) {
                         var key = (camera, group);
@@ -389,7 +392,17 @@ namespace RiseOn.Outline {
                         });
                     }
                     var seeds = default(TextureHandle);
-                    if (wide) {
+                    if (separable) {
+                        if (!field.IsValid()) {
+                            field = graph.CreateTexture(Description(width, height, coverageFormat, "Outline3D transient coverage"));
+                            rebuild = true;
+                        }
+                        if (rebuild) {
+                            var rows = graph.CreateTexture(Description(width, height, format, "Outline3D row distances"));
+                            RecordDistance(graph, targetMask, rows, record, false);
+                            RecordDistance(graph, rows, field, record, true);
+                        }
+                    } else if (wide) {
                         if (!always && cached && !rebuild) seeds = field;
                         else if (!always || !field.IsValid() || rebuild) {
                             var seedDesc = Description(width, height, seedFormat, "Outline3D seeds");
@@ -401,7 +414,7 @@ namespace RiseOn.Outline {
                             RecordSeed(graph, seeds, refined, record, 1, 1, !always && field.IsValid()); seeds = refined;
                         }
                     }
-                    if (always && field.IsValid() && rebuild) RecordComposite(graph, targetMask, default, default, seeds, default, field, record, Color.white, packedDepth, 1, "Outline3D Coverage Resolve", resolveTiming);
+                    if (always && !separable && field.IsValid() && rebuild) RecordComposite(graph, targetMask, default, default, seeds, default, field, record, Color.white, packedDepth, 1, "Outline3D Coverage Resolve", resolveTiming);
                     if (always) {
                         if (field.IsValid()) RecordComposite(graph, default, default, default, default, field, resources.activeColorTexture, record, group.Color, false, 2, "Outline3D Cached Coverage Composite", compositeTiming);
                         else RecordComposite(graph, targetMask, default, default, seeds, default, resources.activeColorTexture, record, group.Color, false, 3, "Outline3D Direct Coverage Composite", compositeTiming);
@@ -409,6 +422,25 @@ namespace RiseOn.Outline {
                 }
             }
             private static TextureDesc Description(int width, int height, GraphicsFormat format, string name) => new(width, height) { colorFormat = format, depthBufferBits = DepthBits.None, msaaSamples = MSAASamples.None, filterMode = FilterMode.Point, name = name };
+            private void RecordDistance(RenderGraph graph, TextureHandle source, TextureHandle destination, Record record, bool vertical) {
+                using var builder = graph.AddRasterRenderPass<SeedData>(vertical ? "Outline3D Column Coverage" : "Outline3D Row Distances", out var data, resolveTiming);
+                data.source = source; data.material = jfa; data.record = record; data.final = vertical;
+                data.size = new Vector4(record.width, record.height, 1f / record.width, 1f / record.height);
+                data.work = vertical ? record.output : record.work;
+                builder.UseTexture(source, AccessFlags.Read); builder.SetRenderAttachment(destination, 0, AccessFlags.Write); builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (SeedData draw, RasterGraphContext context) => {
+                    // The six-row halo covers every column read. Clear the final field outside
+                    // the ROI as well, so changes in projection cannot expose old coverage.
+                    context.cmd.ClearRenderTarget(RTClearFlags.Color, draw.final ? Color.clear : Color.white, 1, 0);
+                    var properties = new MaterialPropertyBlock();
+                    properties.SetVector(seedSizeId, draw.size); properties.SetFloat("_OutlineRadius", draw.record.radius);
+                    properties.SetTexture(seedSourceId, (Texture)draw.source);
+                    context.cmd.EnableScissorRect(draw.work);
+                    context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.final ? 3 : 2, MeshTopology.Triangles, 3, 1, properties);
+                    context.cmd.DisableScissorRect();
+                    if (draw.final) draw.record.FieldComplete();
+                });
+            }
             private void RecordSeed(RenderGraph graph, TextureHandle source, TextureHandle destination, Record record, int jump, int shaderPass, bool final) {
                 using var builder = graph.AddRasterRenderPass<SeedData>(shaderPass == 0 ? "Outline3D Seed" : "Outline3D Jump", out var data, shaderPass == 0 ? seedTiming : jumpTiming);
                 data.source = source; data.material = jfa; data.size = new Vector4(record.width, record.height, 1f / record.width, 1f / record.height); data.step = jump; data.pass = shaderPass; data.work = record.work; data.record = record; data.final = final;

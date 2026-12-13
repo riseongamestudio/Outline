@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.1"}
+{"com.riseon.outline": "1.0.2"}
 ```
 <!-- /riseon:self-install -->
 
@@ -79,7 +79,7 @@ Use `Outline3D` for its target or children, or `Outline3DGroup` for renderers an
 
 Width uses OutputPixels or ReferenceHeight and is converted using the actual render-target height. DepthBias is measured in world/eye units. Visible is the default; AlwaysVisible is an explicit x-ray mode. Visible renders nearest target depth into its own single-sample mask/depth targets, compares against resolved URP scene depth and does not write camera depth. Visibility is checked at both the seed and destination pixel. A group does not draw internal outlines between its members.
 
-At up to 4 render pixels, disk dilation evaluates every candidate seed and takes their depth-valid union, including sloped surfaces. Wider outlines use JFA when the seed shader is supported and RG32 float seeds support rendering and point sampling. Each jump reads integer texel coordinates on the mask grid. JFA keeps one nearest seed; if that seed fails the depth test, the pixel can remain empty even when another seed would pass. When seed support is unavailable, disk fallback is limited to 32 render pixels; larger widths report Unsupported. This is an algorithm limitation, not an assertion that the paths have identical image quality.
+At up to 4 render pixels, disk dilation evaluates every candidate seed and takes their depth-valid union, including sloped surfaces. For a radius greater than 4 and at most 6.5 render pixels, AlwaysVisible can compute exact Euclidean coverage in two passes. This requires the wide shader with both distance passes, RG32 float support and a supported full-float coverage target. The row pass stores squared horizontal distances up to 36 with 49 for no seed. The column pass takes the minimum squared distance and evaluates the fractional edge. The original mask interior stays clear. Other wide outlines use JFA when the seed shader is supported and RG32 float seeds support rendering and point sampling. Each jump reads integer texel coordinates on the mask grid. JFA keeps one nearest seed; if that seed fails the depth test, the pixel can remain empty even when another seed would pass. When seed support is unavailable, disk fallback is limited to 32 render pixels; larger widths report Unsupported. This is an algorithm limitation, not an assertion that the paths have identical image quality.
 
 Mask format falls back from R8 to RGBA8. On OpenGL ES 3, Visible writes coverage and nearest depth in separate draws with the same geometry, clipping and culling. Other backends use two simultaneous color targets. Its nearest target depth uses R32 float when supported, otherwise packed RGBA8; its private depth attachment selects D32, D32/S8 or D24/S8. AlwaysVisible uses coverage-only mask/composite passes without target or scene-depth sampling. The feature requests scene depth only if an admitted Visible group needs it. Native GLES3/Metal format and shader support require separate build/device evidence.
 
@@ -91,7 +91,7 @@ Groups render by ascending Priority, then instance ID within the session; later 
 
 ### ROI and cache contract
 
-Enable `ConservativeRoi` or select Static/ExplicitRevision caching when appropriate. EveryRender and a full viewport remain the defaults. ROI expands projected bounds by `ceil(radius) + 1`; unknown/nonfinite bounds or a near-plane crossing use the full viewport. Field work also includes its propagation dependency halo: wide JFA uses twice the initial power-of-two jump, while disk work includes its sampling reach. Scissoring work does not mean textures are allocated at ROI size; persistent textures still use the target descriptor, and clears remain part of the cost.
+Enable `ConservativeRoi` or select Static/ExplicitRevision caching when appropriate. EveryRender and a full viewport remain the defaults. ROI expands projected bounds by `ceil(radius) + 1`; unknown/nonfinite bounds or a near-plane crossing use the full viewport. Field work also includes its propagation dependency halo: bounded coverage expands the work area by six pixels, wide JFA uses twice the initial power-of-two jump, while disk work includes its sampling reach. Scissoring work does not mean textures are allocated at ROI size; persistent textures still use the target descriptor, and clears remain part of the cost.
 
 Static requires callers to keep geometry stable or invalidate it. ExplicitRevision requires a revision change when editing vertices on the same Mesh. Cache identity includes camera projection, owner/source/explicit revisions, membership, mesh/submesh, transforms and alpha-clip inputs. Field identity also includes mask generation, descriptor/formats, radius, algorithm mode and output/work regions. Tint is applied during composition rather than baked into cached fields.
 
@@ -115,7 +115,7 @@ Replaced textures and captured materials share an enclosing rendering-context li
 
 Use Unity 6000.3. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
 
-See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.1/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
+See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.2/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
 
 ## Change log
 

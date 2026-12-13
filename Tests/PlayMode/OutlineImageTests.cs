@@ -762,7 +762,7 @@ namespace RiseOn.Outline.RenderTests {
             OutlineFeature.Rendered += receive;
             try {
                 pipeline.supportsCameraDepthTexture = false; additional.requiresDepthTexture = false;
-                foreach (var width in new[] {2.88f, 4f, 4.001f, 5.184f, 8f, 8.001f}) {
+                foreach (var width in new[] {2.88f, 4f, 4.001f, 5.184f, 5.76f, 6.5f, 6.501f, 8f, 8.001f}) {
                     group.Width = width; group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false;
                     yield return null; yield return null; var reference = Read("coverage-full-" + width);
                     group.CacheMode = OutlineCacheMode.ExplicitRevision; group.ConservativeRoi = true; frames.Clear();
@@ -771,6 +771,10 @@ namespace RiseOn.Outline.RenderTests {
                     Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt), "A producing field pass must execute before reuse.");
                     var hit = frames[frames.Count - 1]; Assert.IsFalse(hit.MaskRebuilt); Assert.IsFalse(hit.FieldRebuilt); Assert.AreEqual(0, hit.SeedPasses + hit.JumpPasses); Assert.IsFalse(hit.UsesSceneDepth);
                     Assert.Less(hit.Work.width * hit.Work.height, hit.Width * hit.Height);
+                    if (hit.Wide && hit.Radius <= 6.5f) {
+                        StringAssert.Contains("; exact rows;", group.Reason);
+                        Assert.IsFalse(frames.Exists(frame => frame.SeedPasses != 0 || frame.JumpPasses != 0), "A bounded coverage rebuild must skip seed propagation.");
+                    } else if (hit.Wide) Assert.IsTrue(frames.Exists(frame => frame.JumpPasses > 0), "Wider outlines must retain propagation.");
                 }
                 frames.Clear(); group.Color = new Color(1, .2f, .1f, .35f);
                 yield return null; yield return null;

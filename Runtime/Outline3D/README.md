@@ -2,7 +2,7 @@
 
 See [3D setup and behavior](../../README.md#3d-setup-and-behavior) for depth, width, camera and cache contracts. Ordinary renderers use MeshRenderer. A provider supplies mesh/submesh/matrix snapshots with optional alpha texture/cutoff, revision and bounds. Leave uncertain bounds null to use the full viewport.
 
-Visible output keeps the nearest target depth in a private depth attachment, uses ZWrite/ZTest there and compares eye depth after resolve. Thin disk dilation checks all candidate seeds; wide JFA retains the documented nearest-seed limitation. AlwaysVisible has a separate coverage-only path without target/scene-depth reads. Color remains a composition input.
+Visible output keeps the nearest target depth in a private depth attachment, uses ZWrite/ZTest there and compares eye depth after resolve. Thin disk dilation checks all candidate seeds; wide JFA retains the documented nearest-seed limitation. AlwaysVisible has a separate coverage-only path without target/scene-depth reads. Color remains a composition input. The [bounded distance path](../../README.md#3d-setup-and-behavior) uses full-resolution point samples and two passes for supported AlwaysVisible radii in (4, 6.5].
 
 With caching enabled, AlwaysVisible stores full-float coverage in R32 or RGBA32 when supported. Visible retains target mask/depth and can retain wide RG32 nearest seeds; scene-depth visibility is still evaluated every render. Cache and field keys track their actual descriptor, geometry, revisions, radius and work region. Conservative field work includes the complete jump halo, not only the visible output padding. Persistent allocations still use the render-target dimensions.
 

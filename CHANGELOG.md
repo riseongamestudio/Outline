@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.2] - 2026-12-13
+
+### Fixed
+- Rebuild AlwaysVisible coverage in two full-resolution distance passes for radii above 4 and up to 6.5 render pixels on supported devices. This keeps the same width and tint controls. Visible groups continue to use live scene depth.
+
 ## [1.0.1] - 2026-12-13
 
 ### Fixed

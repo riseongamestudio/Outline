@@ -3,7 +3,7 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
     TEXTURE2D_FLOAT(_OutlineSeedSource); SAMPLER(sampler_OutlinePointClamp);
     float4 _OutlineSeedSize;
-    float _OutlineJump;
+    float _OutlineJump, _OutlineRadius;
     struct Varyings { float4 positionCS:SV_POSITION; float2 uv:TEXCOORD0; };
     Varyings Vert(uint id:SV_VertexID) { Varyings output; output.positionCS=GetFullScreenTriangleVertexPosition(id); output.uv=GetFullScreenTriangleTexCoord(id); return output; }
     // Mask and seed textures are 1:1 pixel grids. Sample exact texels, including on GLES.
@@ -27,6 +27,35 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
         }
         return float4(best,0,1);
     }
+    // Bounded Euclidean distance transform for depth-free coverage. The row
+    // stores integer squared distances 0..36 or 49 (no seed) in one UNorm byte.
+    // A clamped duplicate can never beat the in-bounds copy of the same seed.
+    // Keep signed offsets in floating pixel space through the point sample on GLES.
+    float ReadGrid(float2 p) {
+        float2 uv=p*_OutlineSeedSize.zw;
+        return SAMPLE_TEXTURE2D_LOD(_OutlineSeedSource,sampler_OutlinePointClamp,uv,0).r;
+    }
+    float RowDistance(Varyings input):SV_Target {
+        float2 p=input.positionCS.xy;
+        float best=ReadGrid(p)>.5 ? 0.0 : 49.0;
+        [unroll] for (int x=1;x<=6;++x) {
+            float covered=max(ReadGrid(p-float2(float(x),0.0)),ReadGrid(p+float2(float(x),0.0)));
+            best=min(best,covered>.5 ? float(x*x) : 49.0);
+        }
+        return best/255.0;
+    }
+    float ColumnCoverage(Varyings input):SV_Target {
+        float2 p=input.positionCS.xy;
+        float center=ReadGrid(p);
+        float best=center*255.0;
+        [unroll] for (int y=1;y<=6;++y) {
+            float row=min(ReadGrid(p-float2(0.0,float(y))),ReadGrid(p+float2(0.0,float(y))));
+            best=min(best,row*255.0+float(y*y));
+        }
+        // Exclude the original union. Decode before sqrt so UNorm rounding
+        // cannot change coverage at the antialiased edge.
+        return center<.5/255.0 ? 0.0 : saturate(_OutlineRadius+.5-sqrt(round(best)));
+    }
     ENDHLSL
     SubShader {
         Tags { "RenderPipeline"="UniversalPipeline" }
@@ -40,6 +69,16 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
             #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Jump
+            ENDHLSL }
+        Pass { HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment RowDistance
+            ENDHLSL }
+        Pass { HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment ColumnCoverage
             ENDHLSL }
     }
 }
