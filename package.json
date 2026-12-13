@@ -19,5 +19,11 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/riseongamestudio/Outline.git"
-  }
+  },
+  "keywords": [
+    "outline",
+    "urp",
+    "renderers",
+    "distance-fields"
+  ]
 }
