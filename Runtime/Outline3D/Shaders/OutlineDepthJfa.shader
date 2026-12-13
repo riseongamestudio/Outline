@@ -35,26 +35,42 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
         float2 uv=p*_OutlineSeedSize.zw;
         return SAMPLE_TEXTURE2D_LOD(_OutlineSeedSource,sampler_OutlinePointClamp,uv,0).r;
     }
+    // In the exact path 4 < radius <= 6.5. An axis offset k with
+    // k >= radius + .5 has zero coverage even when the other offset is zero.
+    // The row field is private to this rebuild. Omitted seeds use sentinel 49.
+    float RowPair(float2 p,float x) {
+        float covered=max(ReadGrid(p-float2(x,0.0)),ReadGrid(p+float2(x,0.0)));
+        return covered>.5 ? x*x : 49.0;
+    }
     float RowDistance(Varyings input):SV_Target {
         float2 p=input.positionCS.xy;
-        float best=ReadGrid(p)>.5 ? 0.0 : 49.0;
-        [unroll] for (int x=1;x<=6;++x) {
-            float covered=max(ReadGrid(p-float2(float(x),0.0)),ReadGrid(p+float2(float(x),0.0)));
-            best=min(best,covered>.5 ? float(x*x) : 49.0);
+        UNITY_BRANCH if (ReadGrid(p)>.5) return 0.0;
+        float best=49.0;
+        [unroll] for (int x=1;x<=4;++x) best=min(best,RowPair(p,float(x)));
+        UNITY_BRANCH if (_OutlineRadius>4.5 && best==49.0) {
+            best=RowPair(p,5.0);
+            UNITY_BRANCH if (_OutlineRadius>5.5 && best==49.0) best=RowPair(p,6.0);
         }
         return best/255.0;
+    }
+    float ColumnPair(float2 p,float y) {
+        float row=min(ReadGrid(p-float2(0.0,y)),ReadGrid(p+float2(0.0,y)));
+        return row*255.0+y*y;
     }
     float ColumnCoverage(Varyings input):SV_Target {
         float2 p=input.positionCS.xy;
         float center=ReadGrid(p);
         float best=center*255.0;
-        [unroll] for (int y=1;y<=6;++y) {
-            float row=min(ReadGrid(p-float2(0.0,float(y))),ReadGrid(p+float2(0.0,float(y))));
-            best=min(best,row*255.0+float(y*y));
+        // Center zero is the original union. Distances 1..3 are fully
+        // covered at every admitted radius, whatever the other rows contain.
+        UNITY_BRANCH if (best<9.5) return center<.5/255.0 ? 0.0 : 1.0;
+        [unroll] for (int y=1;y<=4;++y) best=min(best,ColumnPair(p,float(y)));
+        // The next pair cannot improve a rounded minimum <= its own y*y.
+        UNITY_BRANCH if (_OutlineRadius>4.5 && best>25.5) {
+            best=min(best,ColumnPair(p,5.0));
+            UNITY_BRANCH if (_OutlineRadius>5.5 && best>36.5) best=min(best,ColumnPair(p,6.0));
         }
-        // Exclude the original union. Decode before sqrt so UNorm rounding
-        // cannot change coverage at the antialiased edge.
-        return center<.5/255.0 ? 0.0 : saturate(_OutlineRadius+.5-sqrt(round(best)));
+        return saturate(_OutlineRadius+.5-sqrt(round(best)));
     }
     ENDHLSL
     SubShader {

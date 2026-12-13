@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.3] - 2026-12-13
+
+### Changed
+- Skip distance samples that cannot affect AlwaysVisible outline coverage for radii above 4 and up to 6.5 render pixels. The output width, tint and depth rules are unchanged.
+
 ## [1.0.2] - 2026-12-13
 
 ### Fixed

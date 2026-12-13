@@ -1,10 +1,10 @@
 {
   "name": "com.riseon.outline",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "displayName": "RiseOn Outline",
   "description": "Merged sticker and UI outlines with exact or GPU distance fields, and depth-aware group outlines for Universal Render Pipeline.",
   "unity": "6000.3",
-  "documentationUrl": "https://github.com/riseongamestudio/Outline/blob/v1.0.2/README.md",
+  "documentationUrl": "https://github.com/riseongamestudio/Outline/blob/v1.0.3/README.md",
   "author": {
     "name": "RiseOn"
   },
