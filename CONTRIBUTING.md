@@ -1,7 +1,8 @@
-# Đóng góp cho Outline
+# Contributing to Outline
 
-Tác giả và reviewer đọc [quy trình RiseOn](https://github.com/riseongamestudio/upm/blob/f2dcb42dfeb35108ad7bb104513df4f76eb5b317/CONTRIBUTING.md).
-Tooling và CI pin cùng SHA `5c0001772db4b8fa07e51893418aa6e69e7e14b4`; bootstrap kiểm digest trước khi chạy.
+Authors and reviewers follow the [RiseOn contribution process](https://github.com/riseongamestudio/upm/blob/c828f14202f77ead2ceb4c362be03f0cd00497c5/CONTRIBUTING.md).
+
+Use the package's own reviewed immutable tooling pin and reusable workflow revision. Regenerate them through `update-tooling`; do not copy a digest from another package. Bootstrap verifies the pinned bytes before running tools.
 
 ```text
 python tools/riseon.py bootstrap
@@ -9,4 +10,6 @@ python tools/riseon.py check --all --worktree --repository riseongamestudio/Outl
 python tools/riseon.py check --all --ref HEAD --repository riseongamestudio/Outline
 ```
 
-Tác giả stage file mới trước khi kiểm. Reviewer chạy sandbox mới có Odin và không Odin, compile Editor/Android/iOS, test membership và ảnh render. Compile không thay nghiệm thu hình hoặc thiết bị. Render chạy batchmode trên hidden desktop với timeout. Không sửa project game gốc.
+Stage new source files before checking. Use one affected batched Unity session and the required fresh Odin/no-Odin consumers under the current lean gate. Keep exact source/tooling/Unity identities, account-state guards and owned-process closure receipts. Hosted checks run on the final candidate SHA; do not replay green hosted jobs locally.
+
+Membership tests and managed Editor/Android/iOS compilation do not establish image correctness, native shader/linker inclusion or device performance. Render on the supported private HiddenDesk route with a bounded timeout, retain failed runs, and inspect lossless images. Keep compile, render, native and performance results distinct. Never edit the original game project to make a package gate pass.

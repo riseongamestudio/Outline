@@ -742,9 +742,294 @@ namespace RiseOn.Outline.RenderTests {
                 }
                 for(var cycle=0;cycle<20;++cycle) {group.enabled=false;yield return null;group.enabled=true;yield return null;}
                 group.Dispose();yield return null;yield return null;yield return null;
-                var held=0;long bytes=0;foreach(var rt in Resources.FindObjectsOfTypeAll<RenderTexture>())if(rt.name=="Outline3D cached mask"||rt.name=="Outline3D cached depth"){++held;bytes+=UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(rt);}
+                var held=0;long bytes=0;foreach(var rt in Resources.FindObjectsOfTypeAll<RenderTexture>())if(rt.name=="Outline3D cached mask"||rt.name=="Outline3D cached depth"||rt.name=="Outline3D cached coverage"||rt.name=="Outline3D cached seeds"){++held;bytes+=UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(rt);}
                 File.WriteAllText(Path.Combine(Folder,"cache-release.txt"),"cycles=20; remainingOwnedTextures="+held+"; bytes="+bytes);Assert.AreEqual(0,held,"Disposed owners must release all persistent cache textures.");
             } finally {OutlineFeature.maskTiming.enableRecording=false;OutlineFeature.compositeTiming.enableRecording=false;}
+        }
+        [UnityTest] public IEnumerator CoverageCacheMatchesFullReferenceAndReusesTintIndependentField() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            if (!SystemInfo.IsFormatSupported(UnityEngine.Experimental.Rendering.GraphicsFormat.R32_SFloat, UnityEngine.Experimental.Rendering.GraphicsFormatUsage.Render) || !SystemInfo.IsFormatSupported(UnityEngine.Experimental.Rendering.GraphicsFormat.R32_SFloat, UnityEngine.Experimental.Rendering.GraphicsFormatUsage.Sample)) Assert.Ignore("This cache fixture requires full-float coverage support.");
+            var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            var originalDepth = pipeline.supportsCameraDepthTexture;
+            var additional = camera.GetUniversalAdditionalCameraData(); var originalCameraDepth = additional.requiresDepthTexture;
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube)); target.transform.localScale = new Vector3(1.2f, .8f, 1);
+            target.GetComponent<Renderer>().sharedMaterial = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = new Color(.15f, .3f, .45f, 1) });
+            var group = Go("Coverage cache").AddComponent<Outline3DGroup>(); group.Camera = camera; group.Color = Color.white; group.Visibility = OutlineVisibility.AlwaysVisible;
+            var source = new MutableDepthSource(target.GetComponent<MeshFilter>().sharedMesh, target.transform.localToWorldMatrix, target.GetComponent<Renderer>().bounds);
+            group.SetTargets(Array.Empty<Renderer>()); group.Add(source);
+            var frames = new List<OutlineFeature.RenderDiagnostics>();
+            Action<Outline3DBase, OutlineFeature.RenderDiagnostics> receive = (owner, stats) => { if (owner == group) frames.Add(stats); };
+            OutlineFeature.Rendered += receive;
+            try {
+                pipeline.supportsCameraDepthTexture = false; additional.requiresDepthTexture = false;
+                foreach (var width in new[] {2.88f, 4f, 4.001f, 5.184f, 8f, 8.001f}) {
+                    group.Width = width; group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false;
+                    yield return null; yield return null; var reference = Read("coverage-full-" + width);
+                    group.CacheMode = OutlineCacheMode.ExplicitRevision; group.ConservativeRoi = true; frames.Clear();
+                    yield return null; yield return null; yield return null;
+                    Equal(reference, Read("coverage-cached-" + width), "coverage-cache-reference-" + width);
+                    Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt), "A producing field pass must execute before reuse.");
+                    var hit = frames[frames.Count - 1]; Assert.IsFalse(hit.MaskRebuilt); Assert.IsFalse(hit.FieldRebuilt); Assert.AreEqual(0, hit.SeedPasses + hit.JumpPasses); Assert.IsFalse(hit.UsesSceneDepth);
+                    Assert.Less(hit.Work.width * hit.Work.height, hit.Width * hit.Height);
+                }
+                frames.Clear(); group.Color = new Color(1, .2f, .1f, .35f);
+                yield return null; yield return null;
+                Assert.IsFalse(frames.Exists(frame => frame.MaskRebuilt || frame.FieldRebuilt), "Tint and group alpha must not rebuild coverage.");
+                var tinted = Read("coverage-cached-tint");
+                Assert.Greater(Array.FindAll(tinted, pixel => pixel.r > pixel.b + 20 && pixel.r > pixel.g + 20).Length, 0, "The cached field must receive the new tint.");
+                frames.Clear(); group.Width = 5.184f;
+                yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt)); Assert.IsFalse(frames.Exists(frame => frame.MaskRebuilt), "Width changes the field, not the silhouette.");
+                frames.Clear(); source.Bounds.Expand(1);
+                yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt)); Assert.IsFalse(frames.Exists(frame => frame.MaskRebuilt), "Changed source bounds must update field regions even with an unchanged source revision.");
+                group.Color = Color.white; source.Empty = true; ++source.Revision;
+                yield return null; yield return null; Assert.AreEqual(OutlineStatus.NotVisible, group.Status);
+                var empty = Read("coverage-source-empty"); Assert.AreEqual(0, Array.FindAll(empty, pixel => pixel.r > 230 && pixel.g > 230 && pixel.b > 230).Length);
+                source.Empty = false; ++source.Revision; frames.Clear(); yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.MaskRebuilt && frame.FieldRebuilt)); Assert.AreEqual(OutlineStatus.Ready, group.Status);
+                // Repeated changes also exercise the new coverage storage's replacement and deferred retirement.
+                foreach (var visibility in new[] {OutlineVisibility.Visible, OutlineVisibility.AlwaysVisible}) {
+                    pipeline.supportsCameraDepthTexture = visibility == OutlineVisibility.Visible; additional.requiresDepthTexture = visibility == OutlineVisibility.Visible;
+                    group.Visibility = visibility; yield return null; yield return null; Assert.AreEqual(OutlineStatus.Ready, group.Status);
+                }
+                frames.Clear();
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = output };
+                RenderPipeline.SubmitRenderRequest(camera, request); group.Width = 8.001f; RenderPipeline.SubmitRenderRequest(camera, request);
+                Assert.GreaterOrEqual(frames.Count, 2, "Two explicit renders in one frame must both execute.");
+                Assert.IsFalse(frames[0].FieldRebuilt); Assert.IsTrue(frames[frames.Count - 1].FieldRebuilt); Assert.AreEqual(8.001f, frames[frames.Count - 1].Radius);
+                group.Dispose(); yield return null; yield return null;
+                foreach (var texture in Resources.FindObjectsOfTypeAll<RenderTexture>()) Assert.IsFalse(texture.name == "Outline3D cached coverage" || texture.name == "Outline3D cached seeds", "Disposed derived fields must not survive their owner.");
+            } finally {
+                OutlineFeature.Rendered -= receive; pipeline.supportsCameraDepthTexture = originalDepth; additional.requiresDepthTexture = originalCameraDepth;
+            }
+        }
+        [UnityTest] public IEnumerator CachedWideSeedsStillEvaluateMovingSceneDepth() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube)); target.transform.localScale = new Vector3(2, 1.8f, 1);
+            var blocker = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube)); blocker.transform.position = new Vector3(3, 0, -2); blocker.transform.localScale = new Vector3(1.4f, 3, .2f);
+            foreach (var renderer in new[] {target.GetComponent<Renderer>(), blocker.GetComponent<Renderer>()}) renderer.sharedMaterial = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = new Color(.15f, .3f, .45f, 1) });
+            var group = Go("Live depth cache").AddComponent<Outline3DGroup>(); group.Camera = camera; group.Color = Color.white; group.Width = 6; group.CacheMode = OutlineCacheMode.Static; group.ConservativeRoi = true; group.SetTargets(new[] {target.GetComponent<Renderer>()});
+            var frames = new List<OutlineFeature.RenderDiagnostics>();
+            Action<Outline3DBase, OutlineFeature.RenderDiagnostics> receive = (owner, stats) => { if (owner == group) frames.Add(stats); }; OutlineFeature.Rendered += receive;
+            try {
+                yield return null; yield return null; yield return null;
+                if (!frames[frames.Count - 1].Wide) Assert.Ignore("The device uses the supported disk fallback; wide-seed cache requires RG32F.");
+                var before = Read("live-depth-before"); frames.Clear(); blocker.transform.position = new Vector3(.8f, 0, -2);
+                yield return null; yield return null;
+                var cached = Read("live-depth-cached-occluder");
+                Assert.Less(Array.FindAll(cached, pixel => pixel.r > 230 && pixel.g > 230 && pixel.b > 230).Length, Array.FindAll(before, pixel => pixel.r > 230 && pixel.g > 230 && pixel.b > 230).Length, "An unrelated moving occluder must hide cached target outlines.");
+                Assert.IsFalse(frames.Exists(frame => frame.MaskRebuilt || frame.FieldRebuilt || frame.SeedPasses != 0 || frame.JumpPasses != 0)); Assert.IsTrue(frames[frames.Count - 1].UsesSceneDepth);
+                group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false; yield return null; yield return null;
+                Equal(cached, Read("live-depth-full-reference"), "live-scene-depth-cache-reference");
+                group.CacheMode = OutlineCacheMode.Static; group.ConservativeRoi = true; yield return null; yield return null;
+                camera.targetTexture = null; output.Release(); output.width = 641; output.height = 385; output.Create(); camera.targetTexture = output; frames.Clear();
+                yield return null; yield return null; Assert.IsTrue(frames.Exists(frame => frame.MaskRebuilt && frame.FieldRebuilt)); Assert.AreEqual(641, frames[frames.Count - 1].Width);
+                group.enabled = false; yield return null; yield return null;
+                foreach (var texture in Resources.FindObjectsOfTypeAll<RenderTexture>()) Assert.AreNotEqual("Outline3D cached seeds", texture.name);
+            } finally { OutlineFeature.Rendered -= receive; }
+        }
+        [UnityTest] public IEnumerator RecreateOrDisposeDuringFirstGroupKeepsLaterRecordedMaterialsAlive() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            Assert.IsTrue(OutlineRenderingLifetime.IsTrusted, "The shared tracker must be installed at the early Editor/player lifecycle boundary.");
+            var feature = ActiveOutlineFeature();
+            var a = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube)); a.transform.position = new Vector3(-1, .4f, 0);
+            var b = Keep(GameObject.CreatePrimitive(PrimitiveType.Sphere)); b.transform.position = new Vector3(1, -.6f, 0);
+            foreach (var renderer in new[] {a.GetComponent<Renderer>(), b.GetComponent<Renderer>()}) renderer.sharedMaterial = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = new Color(.15f, .3f, .45f, 1) });
+            var first = Go("First lifetime group").AddComponent<Outline3DGroup>(); first.Camera = camera; first.Color = Color.white; first.Width = 6; first.Visibility = OutlineVisibility.AlwaysVisible; first.CacheMode = OutlineCacheMode.Static; first.SetTargets(new[] {a.GetComponent<Renderer>()});
+            var later = Go("Later lifetime group").AddComponent<Outline3DGroup>(); later.Camera = camera; later.Priority = 1; later.Color = Color.white; later.Width = 6; later.Visibility = OutlineVisibility.AlwaysVisible; later.CacheMode = OutlineCacheMode.Static; later.SetTargets(new[] {b.GetComponent<Renderer>()});
+            foreach (var recreate in new[] {true, false}) {
+                yield return null; yield return null; var reference = Read("material-lifetime-reference-" + recreate);
+                Material[] captured = null; RTHandle[] handles = null; var changed = false; var laterObserved = false;
+                Action<Outline3DBase, OutlineFeature.RenderDiagnostics> receive = (owner, stats) => {
+                    if (owner == first && !changed) {
+                        changed = true; captured = CapturedMaterials(feature); handles = CapturedHandles(feature);
+                        WithImmediateEditorDestroy(() => {
+                            if (recreate) feature.Create(); else feature.Dispose();
+                            foreach (var material in captured) Assert.IsTrue(material != null, "A recorded later group still owns this old material generation.");
+                            foreach (var handle in handles) Assert.IsNotNull(handle.rt, "A captured graph target must survive feature replacement.");
+                        });
+                    } else if (owner == later && changed && !laterObserved) {
+                        laterObserved = true;
+                        foreach (var material in captured) Assert.IsTrue(material != null, "Later callbacks must execute with the old material generation still alive.");
+                        foreach (var handle in handles) Assert.IsNotNull(handle.rt);
+                        if (!recreate) feature.Create();
+                    }
+                };
+                OutlineFeature.Rendered += receive;
+                try {
+                    // The later group's mask, JFA, resolve and composite are all recorded before the first callback fires.
+                    first.Invalidate(); later.Invalidate();
+                    yield return new WaitForEndOfFrame();
+                    Assert.IsTrue(changed && laterObserved, "Both ordered callbacks must execute in the affected frame.");
+                    Equal(reference, Read("material-lifetime-mutated-" + recreate), "recorded-material-generation-" + recreate);
+                    foreach (var handle in handles) Assert.IsNull(handle.rt, "The old context has now ended and retired handles must be released.");
+                    yield return null; yield return null;
+                    foreach (var material in captured) Assert.IsTrue(material == null, "Retired materials must not survive their rendering context/frame.");
+                    LogAssert.NoUnexpectedReceived();
+                } finally { OutlineFeature.Rendered -= receive; feature.Create(); }
+            }
+        }
+        [UnityTest] public IEnumerator PassCreatedInsideActiveContextRetiresAtItsRealEnd() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            Assert.IsTrue(OutlineRenderingLifetime.IsTrusted);
+            var feature = ActiveOutlineFeature();
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube)); target.transform.position = new Vector3(-.7f, .8f, 0);
+            target.GetComponent<Renderer>().sharedMaterial = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = new Color(.15f, .3f, .45f, 1) });
+            var group = Go("Real context lifetime group").AddComponent<Outline3DGroup>(); group.Camera = camera; group.Color = Color.white; group.Width = 6; group.Visibility = OutlineVisibility.AlwaysVisible; group.CacheMode = OutlineCacheMode.Static; group.SetTargets(new[] {target.GetComponent<Renderer>()});
+            var observedDepth = 0; var createdInside = false; var retiredInside = false; var rootEnded = false;
+            Material[] oldMaterials = null; RTHandle[] oldHandles = null;
+            var ordering = new List<string> {"Recursive public SRP rendering is unsupported; this test executes no recursive request and claims no nested-render proof."};
+            var trackerDepth = typeof(OutlineRenderingLifetime).GetField("depth", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(trackerDepth);
+            Action<ScriptableRenderContext, List<Camera>> begin = (context, cameras) => {
+                ++observedDepth; ordering.Add("begin:" + observedDepth);
+                if (!createdInside && cameras.Contains(camera)) {
+                    createdInside = true; Assert.AreEqual(1, observedDepth); Assert.AreEqual(1, (int)trackerDepth.GetValue(null));
+                    feature.Create(); ordering.Add("pass-created-after-observed-real-begin");
+                }
+            };
+            Action<ScriptableRenderContext, Camera> endCamera = (context, renderedCamera) => {
+                if (!createdInside || retiredInside || renderedCamera != camera) return;
+                Assert.AreEqual(OutlineStatus.Ready, group.Status, group.Reason);
+                Assert.AreEqual(1, observedDepth); Assert.AreEqual(1, (int)trackerDepth.GetValue(null));
+                oldMaterials = CapturedMaterials(feature); oldHandles = CapturedHandles(feature); Assert.Greater(oldHandles.Length, 0);
+                group.enabled = false; feature.Create(); retiredInside = true; ordering.Add("owner-and-pass-retired-before-real-context-end");
+                foreach (var handle in oldHandles) Assert.IsNotNull(handle.rt, "An active real context still leases this retired target generation.");
+                foreach (var material in oldMaterials) Assert.IsTrue(material != null, "An active real context still leases its captured material set.");
+            };
+            Action<ScriptableRenderContext, List<Camera>> end = (context, cameras) => {
+                ordering.Add("end:" + observedDepth); --observedDepth;
+                if (createdInside && retiredInside && observedDepth == 0) {
+                    rootEnded = true; Assert.AreEqual(0, (int)trackerDepth.GetValue(null));
+                    foreach (var handle in oldHandles) Assert.IsNull(handle.rt, "The shared real context end releases retired targets.");
+                }
+            };
+            RenderPipelineManager.beginContextRendering += begin; RenderPipelineManager.endCameraRendering += endCamera; RenderPipelineManager.endContextRendering += end;
+            try {
+                yield return new WaitForEndOfFrame();
+                Assert.IsTrue(createdInside && retiredInside && rootEnded, "Actual begin, pass creation, rendering, retirement and real end must all execute.");
+                Assert.AreEqual(0, observedDepth);
+                File.WriteAllLines(Path.Combine(Folder, "real-context-rendering-lifetime.txt"), ordering);
+                yield return null; yield return null;
+                foreach (var material in oldMaterials) Assert.IsTrue(material == null);
+                LogAssert.NoUnexpectedReceived();
+            } finally {
+                RenderPipelineManager.beginContextRendering -= begin; RenderPipelineManager.endCameraRendering -= endCamera; RenderPipelineManager.endContextRendering -= end;
+                group.enabled = true; feature.Create();
+            }
+        }
+        [UnityTest] public IEnumerator TopOriginDirectBackbufferKeepsAsymmetricCoverageAndRoiUpright() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            if (!SystemInfo.graphicsUVStartsAtTop) Assert.Ignore("This gate requires a top-origin graphics API.");
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_BACKBUFFER_CAPTURE") != "1") Assert.Ignore("Enable only with the fixture's actual GameView/backbuffer ScreenCapture route; a RenderTexture is not a substitute.");
+            Assert.GreaterOrEqual(Screen.width, 128); Assert.GreaterOrEqual(Screen.height, 128);
+            var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            var oldDepth = pipeline.supportsCameraDepthTexture; var oldScale = pipeline.renderScale;
+            var additional = camera.GetUniversalAdditionalCameraData(); var oldCameraDepth = additional.requiresDepthTexture;
+            var disabled = new List<Camera>(); foreach (var other in Camera.allCameras) if (other != camera && other.enabled && other.cameraType == CameraType.Game) { disabled.Add(other); other.enabled = false; }
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube)); target.transform.position = new Vector3(-1, 1.2f, 0); target.transform.localScale = new Vector3(.7f, .9f, 1);
+            target.GetComponent<Renderer>().sharedMaterial = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = new Color(.15f, .3f, .45f, 1) });
+            var group = Go("Asymmetric backbuffer coverage").AddComponent<Outline3DGroup>(); group.Camera = camera; group.Color = Color.white; group.Width = 6; group.Visibility = OutlineVisibility.AlwaysVisible; group.CacheMode = OutlineCacheMode.Static; group.ConservativeRoi = true; group.SetTargets(new[] {target.GetComponent<Renderer>()});
+            var frames = new List<OutlineFeature.RenderDiagnostics>(); Action<Outline3DBase, OutlineFeature.RenderDiagnostics> receive = (owner, stats) => { if (owner == group) frames.Add(stats); }; OutlineFeature.Rendered += receive;
+            try {
+                pipeline.supportsCameraDepthTexture = false; pipeline.renderScale = 1; additional.requiresDepthTexture = false; camera.targetTexture = null;
+                Assert.IsFalse(camera.allowHDR, "This existing SDR fixture does not require HDR conversion.");
+                Assert.IsFalse(camera.allowDynamicResolution); Assert.AreEqual(new Rect(0, 0, 1, 1), camera.rect);
+                Assert.IsFalse(pipeline.supportsCameraOpaqueTexture); Assert.IsFalse(additional.requiresColorTexture); Assert.IsFalse(additional.renderPostProcessing);
+                Assert.AreEqual(CameraRenderType.Base, additional.renderType); Assert.AreEqual(0, additional.cameraStack.Count);
+                File.WriteAllText(Path.Combine(Folder, "direct-backbuffer-profile.txt"), "graphics=" + SystemInfo.graphicsDeviceType + "; cameraHDR=" + camera.allowHDR + "; pipelineHDR=" + pipeline.supportsHDR + "; opaque=" + additional.requiresColorTexture + "; sceneDepth=" + additional.requiresDepthTexture + "; scale=" + pipeline.renderScale + "; msaa=" + pipeline.msaaSampleCount + "; viewport=" + camera.rect + "; post=" + additional.renderPostProcessing);
+                yield return null; yield return null; yield return new WaitForEndOfFrame();
+                Assert.Greater(frames.Count, 0, group.Reason);
+                var current = frames[frames.Count - 1]; Assert.IsTrue(current.TargetBackbuffer, "The test must actually reach the backbuffer; an intermediate color target does not cover this gate."); Assert.IsTrue(current.OutputFlipped, "The sampled coverage and top-origin backbuffer must have differing origins.");
+                var image = ScreenCapture.CaptureScreenshotAsTexture(); Assert.IsNotNull(image); Keep(image); var pixels = image.GetPixels32();
+                File.WriteAllBytes(Path.Combine(Folder, "top-origin-direct-backbuffer-roi.png"), image.EncodeToPNG());
+                var roiReport = DescribeBackbufferCapture("cached-roi", current, image, group.Reason);
+                group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false; frames.Clear();
+                yield return null; yield return null; yield return new WaitForEndOfFrame();
+                var reference = ScreenCapture.CaptureScreenshotAsTexture(); Assert.IsNotNull(reference); Keep(reference);
+                File.WriteAllBytes(Path.Combine(Folder, "top-origin-direct-backbuffer-full.png"), reference.EncodeToPNG());
+                Assert.Greater(frames.Count, 0, group.Reason);
+                var referenceReport = DescribeBackbufferCapture("uncached-full-reference", frames[frames.Count - 1], reference, group.Reason);
+                File.WriteAllText(Path.Combine(Folder, "direct-backbuffer-captures.json"), JsonUtility.ToJson(new BackbufferCapturePair { roi = roiReport, reference = referenceReport }, true));
+                // Preserve both original images and executed diagnostics before any white/asymmetric/equality assertion.
+                Assert.Greater(roiReport.whiteCount, 30, "The conservative destination scissor must not erase the off-center outline.");
+                Assert.Less((double)roiReport.whiteSumX / roiReport.whiteCount, image.width * .5);
+                Assert.Greater((double)roiReport.whiteSumY / roiReport.whiteCount, image.height * .5, "The upper-left target must not flip to the lower-left backbuffer.");
+                Assert.AreEqual(image.width, reference.width); Assert.AreEqual(image.height, reference.height);
+                Equal(reference.GetPixels32(), pixels, "asymmetric-top-origin-backbuffer-roi-reference");
+            } finally {
+                OutlineFeature.Rendered -= receive; camera.targetTexture = output; pipeline.supportsCameraDepthTexture = oldDepth; pipeline.renderScale = oldScale; additional.requiresDepthTexture = oldCameraDepth;
+                foreach (var other in disabled) if (other != null) other.enabled = true;
+            }
+        }
+        [Serializable] private sealed class BackbufferCapturePair { public BackbufferCaptureReport roi, reference; }
+        [Serializable] private sealed class BackbufferCaptureReport {
+            public string label, reason;
+            public bool targetBackbuffer, outputFlipped, maskRebuilt, fieldRebuilt, wide, usesSceneDepth;
+            public int width, height, captureWidth, captureHeight, seedPasses, jumpPasses, whiteCount, whiteMinX, whiteMinY, whiteMaxX, whiteMaxY;
+            public long whiteSumX, whiteSumY;
+            public double whiteCentroidX, whiteCentroidY;
+            public float radius;
+            public Rect output, work;
+        }
+        private static BackbufferCaptureReport DescribeBackbufferCapture(string label, OutlineFeature.RenderDiagnostics frame, Texture2D image, string reason) {
+            var report = new BackbufferCaptureReport { label = label, reason = reason, targetBackbuffer = frame.TargetBackbuffer, outputFlipped = frame.OutputFlipped, maskRebuilt = frame.MaskRebuilt, fieldRebuilt = frame.FieldRebuilt, wide = frame.Wide, usesSceneDepth = frame.UsesSceneDepth, width = frame.Width, height = frame.Height, captureWidth = image.width, captureHeight = image.height, seedPasses = frame.SeedPasses, jumpPasses = frame.JumpPasses, radius = frame.Radius, output = frame.Output, work = frame.Work, whiteMinX = image.width, whiteMinY = image.height, whiteMaxX = -1, whiteMaxY = -1 };
+            var pixels = image.GetPixels32();
+            for (var y = 0; y < image.height; ++y) for (var x = 0; x < image.width; ++x) {
+                var pixel = pixels[y * image.width + x]; if (pixel.r <= 230 || pixel.g <= 230 || pixel.b <= 230) continue;
+                ++report.whiteCount; report.whiteSumX += x; report.whiteSumY += y;
+                report.whiteMinX = Math.Min(report.whiteMinX, x); report.whiteMinY = Math.Min(report.whiteMinY, y); report.whiteMaxX = Math.Max(report.whiteMaxX, x); report.whiteMaxY = Math.Max(report.whiteMaxY, y);
+            }
+            if (report.whiteCount == 0) { report.whiteMinX = report.whiteMinY = -1; report.whiteCentroidX = report.whiteCentroidY = -1; }
+            else { report.whiteCentroidX = (double)report.whiteSumX / report.whiteCount; report.whiteCentroidY = (double)report.whiteSumY / report.whiteCount; }
+            return report;
+        }
+        private static void WithImmediateEditorDestroy(Action action) {
+#if UNITY_EDITOR
+            // Exercise CoreUtils.Destroy's paused Editor branch without leaving the test paused.
+            var wasPaused = UnityEditor.EditorApplication.isPaused;
+            try { UnityEditor.EditorApplication.isPaused = true; action(); }
+            finally { UnityEditor.EditorApplication.isPaused = wasPaused; }
+#else
+            action();
+#endif
+        }
+        private OutlineFeature ActiveOutlineFeature() {
+            var renderer = camera.GetUniversalAdditionalCameraData().scriptableRenderer;
+            var property = typeof(ScriptableRenderer).GetProperty("rendererFeatures", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(property);
+            foreach (var feature in (IEnumerable<ScriptableRendererFeature>)property.GetValue(renderer)) if (feature is OutlineFeature outline && outline.isActive) return outline;
+            Assert.Fail("The active fixture renderer must own OutlineFeature."); return null;
+        }
+        private static Material[] CapturedMaterials(OutlineFeature feature) {
+            var result = new List<Material>();
+            foreach (var name in new[] {"mask", "maskFront", "maskOff", "composite", "jfa"}) {
+                var material = (Material)typeof(OutlineFeature).GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(feature);
+                if (material != null) result.Add(material);
+            }
+            Assert.GreaterOrEqual(result.Count, 4); return result.ToArray();
+        }
+        private static RTHandle[] CapturedHandles(OutlineFeature feature) {
+            var pass = typeof(OutlineFeature).GetField("pass", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(feature);
+            var caches = (IDictionary)pass.GetType().GetField("caches", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(pass);
+            var result = new List<RTHandle>();
+            foreach (DictionaryEntry pair in caches) {
+                var storage = pair.Value.GetType().GetField("storage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(pair.Value);
+                foreach (var name in new[] {"mask", "depth", "field"}) {
+                    var handle = (RTHandle)storage.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(storage);
+                    if (handle != null) result.Add(handle);
+                }
+            }
+            return result.ToArray();
+        }
+        private sealed class MutableDepthSource : IOutline3DSource {
+            private readonly Mesh mesh; private readonly Matrix4x4 matrix;
+            internal Bounds Bounds; internal bool Empty; internal ulong Revision;
+            internal MutableDepthSource(Mesh mesh, Matrix4x4 matrix, Bounds bounds) { this.mesh = mesh; this.matrix = matrix; Bounds = bounds; }
+            public IEnumerable<Renderer> Represents => Array.Empty<Renderer>();
+            public void GetSnapshot(List<Outline3DElement> elements, out ulong revision, out Bounds? bounds) { if (!Empty) elements.Add(new Outline3DElement(mesh, 0, matrix)); revision = Revision; bounds = Bounds; }
+            public void Dispose() { Empty = true; ++Revision; }
         }
         private sealed class Source : IOutline3DSource {
             private readonly Mesh mesh; private readonly Matrix4x4 matrix;

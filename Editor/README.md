@@ -1,3 +1,3 @@
 # Editor
 
-Dev kiểm setup tại Project Settings > RiseOn > Outline. Thao tác Fix chỉ chạy khi bấm; không có style toàn cục. Reviewer kiểm phạm vi Graphics/Quality, không suy thành mọi camera runtime.
+Check configuration in Project Settings > RiseOn > Outline. Fix actions run only when selected; there is no global style system. Review the actual Graphics/Quality scan scope rather than treating it as validation of every future runtime camera.

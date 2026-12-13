@@ -1,3 +1,3 @@
 # GraphicOutlineBase
 
-Dev dùng GraphicOutline hoặc GraphicOutlineGroup. Capture chạy sau layout/mesh của Canvas; output là Graphic không raycast, cùng hierarchy/mask context drawer. Chiều dài tính theo root Canvas. TMP nhiều material và custom shader deformation chưa được công bố hỗ trợ.
+Use `GraphicOutline` or `GraphicOutlineGroup`. Capture runs after Canvas layout/mesh generation. Output is a Graphic without raycasts, using the owner's Canvas hierarchy and mask context. Lengths follow the root Canvas. Multiple-material TMP and custom shader deformation are not declared supported.

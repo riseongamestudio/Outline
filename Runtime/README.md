@@ -1,3 +1,3 @@
 # Runtime
 
-Dev chọn interface theo họ: IOutline cho màu/alpha/enabled; IOutlineCapture cho profile và Invalidate; các interface Group có API membership. Loại tại chỗ không có SetTargets.
+Choose an interface for the rendering family: `IOutline` controls color, alpha and enabled state; `IOutlineCapture` controls the capture profile and `Invalidate`; Group interfaces expose membership. Per-object components do not have `SetTargets`.

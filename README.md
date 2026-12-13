@@ -1,24 +1,25 @@
 # RiseOn Outline
 
-Dev dùng `com.riseon.outline` để vẽ silhouette gộp bằng Sticker, uGUI hoặc 3D có depth. Package có danh tính và GUID riêng, cài cùng Outline2D; không tự đổi component hoặc dữ liệu game.
+Use `com.riseon.outline` for merged Sticker, uGUI and depth-aware 3D silhouettes. Outline has its own package identity and GUIDs and can be installed alongside Outline2D. It does not replace components or migrate game data automatically.
 
-## Mục lục
+## Contents
 
-- [Tổng quan](#tổng-quan)
-- [Cài đặt](#cài-đặt)
-- [Thành phần](#thành-phần)
-- [Hướng dẫn nhanh](#hướng-dẫn-nhanh)
-- [Yêu cầu](#yêu-cầu)
-- [Lịch sử thay đổi](#lịch-sử-thay-đổi)
-- [Giấy phép](#giấy-phép)
+- [Overview](#overview)
+- [Installation](#installation)
+- [Components](#components)
+- [Quick start](#quick-start)
+- [3D setup and behavior](#3d-setup-and-behavior)
+- [Requirements](#requirements)
+- [Change log](#change-log)
+- [License](#license)
 
-## Tổng quan
+## Overview
 
-Dev chọn Sticker cho sprite/mesh dùng như hình phẳng, Graphic cho Canvas, Outline3D cho viền theo depth. Style nằm trên từng owner, không có preset style toàn cục.
+Choose Sticker for sprites and meshes treated as flat artwork, Graphic for Canvas output, or Outline3D for depth-aware outlines. Each owner carries its own style; there is no global style preset.
 
-## Cài đặt
+## Installation
 
-Dev cài Odin Inspector có license trước, thêm scoped registry RiseOn với scope `com.riseon`:
+Install a licensed copy of Odin Inspector first. Add the RiseOn scoped registry:
 
 ```json
 {
@@ -27,29 +28,29 @@ Dev cài Odin Inspector có license trước, thêm scoped registry RiseOn với
 }
 ```
 
-Dependency khi cài qua registry:
+For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.0"}
+{"com.riseon.outline": "1.0.1"}
 ```
 <!-- /riseon:self-install -->
 
-Dev dùng Git URL `https://github.com/riseongamestudio/Outline.git` khi cài trực tiếp từ Git. Khi clone nội bộ, dùng `git@github-riseon:riseongamestudio/Outline.git`. Dev cài từ source bằng cách đặt checkout vào `LocalPackages/Outline` ở thư mục gốc của project Unity. Đường dẫn `file:` trong ví dụ tính từ thư mục `Packages`.
+For Git installation, use `https://github.com/riseongamestudio/Outline.git`. Internal development clones use `git@github-riseon:riseongamestudio/Outline.git`. For local source, put the checkout at `LocalPackages/Outline` in the Unity project root. The `file:` path above is relative to `Packages`.
 
-## Thành phần
+## Components
 
-| Đầu ra | Tại chỗ | Drawer nhóm |
+| Output | Per-object component | Group component |
 | --- | --- | --- |
-| Sticker từ SpriteRenderer/MeshRenderer | `RendererOutline` | `RendererOutlineGroup` |
+| Sticker from SpriteRenderer/MeshRenderer | `RendererOutline` | `RendererOutlineGroup` |
 | uGUI | `GraphicOutline` | `GraphicOutlineGroup` |
-| 3D depth | `Outline3D` | `Outline3DGroup` |
+| Depth-aware 3D | `Outline3D` | `Outline3DGroup` |
 
-Dev gắn loại tại chỗ lên target; `IncludeChildren` cho phép root chỉ có Transform/SortingGroup. Pack gom lúc enable, `Invalidate()` và khi root nhận thay đổi con trực tiếp; thay đổi sâu hơn cần `Invalidate()`. Output ẩn, Particle, Line và Skinned không thuộc collector.
+Attach a per-object component to its target. `IncludeChildren` also permits a root containing only Transform/SortingGroup. Collection runs on enable, `Invalidate()` and direct child changes; deeper changes require `Invalidate()`. Hidden output, Particle, Line and Skinned renderers are outside this collector.
 
-Dev dùng drawer nhóm khi cần silhouette chung và danh sách động. Defaults trong Inspector chỉ là tập mặc định; Effective chỉ hiện trong Play Mode để xem tập đang chạy. `SetTargets` chép enumerable ngay, khử trùng, thay toàn bộ; null/rỗng giữ tập rỗng. `Add/Remove/SetEnabled` lần đầu chép defaults sang runtime; `SetEnabled` không đổi `Renderer.enabled`, và target chưa thuộc nhóm không được tự thêm. `UseDefaultTargets` reset cờ participation. Mutation không ghi scene/prefab.
+Use a group for a shared silhouette and dynamic membership. Inspector defaults are the authored set; Effective displays the current set in Play Mode. `SetTargets` immediately copies and deduplicates the enumerable, replacing the entire set. Null or empty input keeps the set empty. The first `Add`, `Remove` or `SetEnabled` copies defaults into runtime state. `SetEnabled` does not change `Renderer.enabled` and does not add a target that is absent. `UseDefaultTargets` resets participation overrides. Runtime mutation does not write the scene or prefab.
 
-## Hướng dẫn nhanh
+## Quick start
 
 ```csharp
 outline.Performance = OutlinePerformanceProfile.Default;
@@ -58,58 +59,68 @@ outline.SetEnabled(renderer, false);
 outline.UseDefaultTargets();
 ```
 
-Dev chọn `LocalPlane` khi drawer bám nhóm. Output là con ẩn của drawer, dùng SortingGroup gần nhất của drawer. Tại chỗ dùng context target. Một output có một slot order; không thể xen qua nhiều SortingGroup bằng một số order. Pack không thêm SortingGroup, đổi SortAtRoot hoặc reparent drawer.
+Choose `LocalPlane` when group output should follow its owner. Output is a hidden child of the group owner and uses its nearest SortingGroup. Per-object output uses the target's context. One output has one sorting slot; a single order cannot interleave it across multiple SortingGroups. The package does not add SortingGroups, change SortAtRoot or reparent the group owner.
 
-Dev chọn `ViewCamera` với Camera orthographic được gán rõ. Output vuông góc camera, tại tâm bounds; drawer là owner. Một component dùng một camera binding; camera phụ cần loại layer output nếu nhìn theo hướng khác. Shader đặt vertex và world bounds theo basis camera, nên transform của drawer chỉ giữ ownership/sorting context. Capture ViewCamera được kiểm lại trước camera render. Pan/zoom ortho giữ field hiện tại. Khi góc camera hoặc geometry đổi, Async hoàn tất capture đang chạy với basis của nó rồi chụp input mới nhất.
+Choose `ViewCamera` with an explicitly assigned orthographic camera. Output faces the camera at the bounds center, while the group component retains ownership and sorting context. One component has one camera binding; exclude its output layer from secondary cameras when needed. The shader positions vertices and world bounds using the camera basis. Capture is checked again before camera rendering. Orthographic pan/zoom retains the current field. When camera direction or geometry changes, Async finishes the pending capture with its recorded basis, then captures the newest input.
 
-Dev chọn Exact/Fast, Async/Immediate và OnDemand/FrameInterval/TimeInterval theo [profile](Runtime/Performance/README.md). Mỗi LateUpdate kiểm O(n) membership; thay target/disable/destroy sẽ hủy generation cũ và ẩn field sai. Immediate có field cùng frame capture; Async có thể tạm trống. Đây là hợp đồng “không viền sai”, không hứa viền mới ngay cho Async. Disable/enable giữ override, không hồi sinh field cũ.
+Choose Exact/Fast, Async/Immediate and OnDemand/FrameInterval/TimeInterval through the [performance profile](Runtime/Performance/README.md). Each LateUpdate performs an O(n) membership check. Replacing targets, disabling or destroying them cancels the old generation and hides an invalid field. Immediate produces a field in the capture frame; Async may temporarily have no output. Async prevents stale membership output but does not promise an immediately available new outline. Disable/enable preserves overrides without restoring an old field.
 
-Với OnDemand, dev gọi `Invalidate()` khi sửa vertex trên cùng Mesh, gọi `Sprite.OverrideGeometry()` hoặc sửa material/texture. FrameInterval chụp geometry theo tần suất đã đặt. Sprite đổi sprite/flip tự invalidate. `Invalidate()` giữ field hiện tại trong khi chụp cùng tập target; `SetTargets` luôn ẩn rồi chụp lại, kể cả cùng tập. Transform cả nhóm LocalPlane không buộc chụp lại.
+With OnDemand, call `Invalidate()` after editing vertices on the same Mesh, calling `Sprite.OverrideGeometry()`, or changing material/texture data. FrameInterval recaptures geometry at the selected interval. Sprite assignment and flip changes invalidate automatically. `Invalidate()` retains the current field while recapturing the same targets; `SetTargets` always hides and recaptures, even for the same set. Moving the entire LocalPlane group does not itself require recapture.
 
-Trên `RendererOutline` và `GraphicOutline`, dev chọn `Backend = Separate` hoặc `Auto` trong Advanced. Drawer nhóm luôn dùng Separate. Trên D3D11 với Linear color space, Auto có thể dùng InObject cho một SpriteRenderer FullRect hoặc một Image Simple không mask, với Exact hoặc Fast. Gán shader `RiseOn/Outline/SpriteInObject` hoặc `RiseOn/Outline/GraphicInObject`, tắt Independent Order và dùng sprite unpacked, readable, alpha nhị phân có đủ biên trong suốt. Sticker cần slot nền liền trước art trong cùng sorting layer. Khi SpriteRenderer có MaterialPropertyBlock ở slot 0, Auto dùng Separate và giữ nguyên block của game. Với Image, viền trong cùng draw giữ thứ tự ghép của Canvas khi dùng output con. Tổ hợp khác dùng Separate và hiện lý do trong Reason. Khi game sửa pixel của sprite trong runtime, gọi `Invalidate()` trên drawer để chụp lại field và kiểm lại alpha, padding.
+For `RendererOutline` and `GraphicOutline`, Advanced exposes `Backend = Separate` or `Auto`. Groups always use Separate. On D3D11 with Linear color space, Auto can use InObject for one FullRect SpriteRenderer or one unmasked Simple Image, with Exact or Fast. Assign `RiseOn/Outline/SpriteInObject` or `RiseOn/Outline/GraphicInObject`, disable Independent Order, and use an unpacked readable sprite with binary alpha and sufficient transparent padding. Sticker output needs the slot immediately behind the artwork in the same sorting layer. If SpriteRenderer has a MaterialPropertyBlock in slot 0, Auto uses Separate and leaves that block intact. Image's in-object outline follows Canvas composition order. Other combinations use Separate and explain why in Reason. After changing sprite pixels at runtime, call `Invalidate()` to recapture and recheck alpha and padding.
 
-Sticker giữ texture-alpha cho sprite/Spine như Outline2D; mesh không có texture đóng góp opaque. Capture không mô phỏng dissolve, vertex deformation GPU, input SpriteMask hoặc shader tùy biến. MaskInteraction chỉ áp cho output. UI cần cùng Canvas/mask context. C2 là con ẩn, chạy theo thứ tự hierarchy của Canvas và vẽ vòng ngoài silhouette. Output không nhận raycast hay chiếm ô layout.
+Sticker capture preserves texture alpha for sprite/Spine artwork; meshes without textures contribute opaque coverage. Capture does not reproduce dissolve, GPU vertex deformation, input SpriteMask or arbitrary custom shader behavior. MaskInteraction applies only to output. UI output needs the same Canvas/mask context. C2 is a hidden child following Canvas hierarchy and draws outside the silhouette. Output does not receive raycasts or reserve layout space.
 
-## 3D và setup
+## 3D setup and behavior
 
-Dev thêm `OutlineFeature` vào Universal Renderer qua Project Settings > RiseOn > Outline. Trang kiểm shader theo từng họ có trong build scene hoặc prefab. Trang chỉ kiểm OutlineFeature khi có họ 3D và chỉ thay Renderer Data khi dev bấm Fix. Cấu hình MSAA và Graphics API của build target được hiển thị cùng các phép đo format trên GPU Editor. Phạm vi scan là Graphics/Quality và dependencies scene/prefab; camera runtime chưa biết trước. Renderer2D hợp lệ cho Sticker/UI; 3D báo Unsupported.
+Add `OutlineFeature` to a Universal Renderer through Project Settings > RiseOn > Outline. The page checks shaders for families found in build scenes or prefabs. It checks OutlineFeature only when 3D usage exists and changes Renderer Data only through an explicit Fix action. It displays build-target MSAA/Graphics API settings and format support measured on the Editor GPU. Scanning covers Graphics/Quality settings and scene/prefab dependencies, not unknown future runtime cameras. Renderer2D supports Sticker/UI; the 3D path reports Unsupported there.
 
-Dev dùng `Outline3D` cho self/IncludeChildren hoặc `Outline3DGroup` với list renderer và nguồn `IOutline3DSource`. Group là owner; một renderer/source có thể ở nhiều group. Remove/Dispose một owner không xóa owner khác. Group không dispose provider của caller. Provider cần trả snapshot rỗng sau Dispose và cung cấp revision khi mesh/submesh/matrix/pose đổi; snapshot rỗng xóa silhouette cũ ở render kế tiếp. `Represents` của nguồn đang tham gia thay renderer trùng trong cùng group và cảnh báo một lần. Nguồn trả snapshot rỗng vẫn thay renderer đó. `Outline3D` tại chỗ báo `Unsupported` nếu chỉ tìm thấy SkinnedMeshRenderer, và `NoTargets` nếu tập rỗng. Scene unload hủy đăng ký.
+Use `Outline3D` for its target or children, or `Outline3DGroup` for renderers and `IOutline3DSource` providers. Each group owns its membership. A renderer/provider may participate in multiple groups; removing or disposing one owner does not remove another's registration. A group does not dispose a caller-owned provider. Providers must supply an empty snapshot after disposal and update their revision when mesh, submesh, matrix or pose changes. An empty snapshot clears old coverage at the next render. A participating source's `Represents` replaces the matching renderer in that group and warns once; it still replaces the renderer when the source snapshot is empty. Per-object `Outline3D` reports Unsupported when it finds only SkinnedMeshRenderer, and NoTargets for an empty set. Scene unload removes registrations.
 
-Dev đặt Width bằng OutputPixels hoặc ReferenceHeight; width render được đổi theo chiều cao target thực. DepthBias có đơn vị world/eye. Visible là mặc định; AlwaysVisible là x-ray opt-in. Mask/depth target-only single-sample giữ surface gần camera nhất; composite đọc depth URP đã resolve, không ghi depth camera. Dilation kiểm visibility tại seed và pixel đích. Nhóm không có đường viền nội bộ.
+Width uses OutputPixels or ReferenceHeight and is converted using the actual render-target height. DepthBias is measured in world/eye units. Visible is the default; AlwaysVisible is an explicit x-ray mode. Visible renders nearest target depth into its own single-sample mask/depth targets, compares against resolved URP scene depth and does not write camera depth. Visibility is checked at both the seed and destination pixel. A group does not draw internal outlines between its members.
 
-Dev dùng viền mỏng tới 4 render px để kiểm mọi seed bằng disk dilation. Độ phủ là hợp các seed qua phép thử depth ở điểm nguồn và điểm đích. Cách này giữ phần viền đặc trên bề mặt nghiêng. Viền rộng dùng JFA khi RG32 float render/sample được; JFA chỉ giữ seed gần nhất, nếu seed đó không qua depth thì pixel trống dù có thể còn seed khác hợp lệ. Thiếu seed format dùng disk tới 32 render px, rộng hơn báo Unsupported. Mask fallback R8 sang RGBA8 và Z-buffer chọn D32/D32S8/D24 theo capability render. MRT cần ít nhất hai color targets. Target depth gần nhất ghi sang R32 float đọc điểm, hoặc RGBA8 đóng gói khi thiếu R32. Kiểm GLES3/Metal trên build là gate riêng.
+At up to 4 render pixels, disk dilation evaluates every candidate seed and takes their depth-valid union, including sloped surfaces. Wider outlines use JFA when the seed shader is supported and RG32 float seeds support rendering and point sampling. Each jump reads integer texel coordinates on the mask grid. JFA keeps one nearest seed; if that seed fails the depth test, the pixel can remain empty even when another seed would pass. When seed support is unavailable, disk fallback is limited to 32 render pixels; larger widths report Unsupported. This is an algorithm limitation, not an assertion that the paths have identical image quality.
 
-Feature mặc định AfterRenderingTransparents, trước post-process. Transparent không ghi depth có thể nằm dưới outline tại stage này; chọn AfterRenderingOpaques cần depth copy AfterOpaques để transparent blend lên viền. `ConfigureInput(Depth)` yêu cầu depth; thiếu cameraDepthTexture ở stage đã chọn báo Unsupported, không đọc attachment MSAA làm fallback. Camera overlay trong stack không composite thêm, HUD overlay ở trên. Game camera base tham gia; SceneView chỉ khi debug, Preview/Reflection không tham gia. XR, TAA, dynamic resolution chưa hỗ trợ.
+Mask format falls back from R8 to RGBA8. On OpenGL ES 3, Visible writes coverage and nearest depth in separate draws with the same geometry, clipping and culling. Other backends use two simultaneous color targets. Its nearest target depth uses R32 float when supported, otherwise packed RGBA8; its private depth attachment selects D32, D32/S8 or D24/S8. AlwaysVisible uses coverage-only mask/composite passes without target or scene-depth sampling. The feature requests scene depth only if an admitted Visible group needs it. Native GLES3/Metal format and shader support require separate build/device evidence.
 
-Dev dùng opaque và alpha-clip MeshRenderer, mapping BaseMap/MainTex, ST, cutoff, BaseColor alpha và property block. Transparent target, custom GPU vertex deformation, Skinned, LODGroup và static-batched target chưa được công bố hỗ trợ; dùng mesh source tường minh cho proxy. Renderer thường vẫn đủ, không cần biết Render Graph hay texture nội bộ.
+The default injection point is AfterRenderingTransparents, before post-processing. Transparent surfaces that do not write depth can appear below the outline at that stage. For transparent composition after the outline, choose AfterRenderingOpaques with an AfterOpaques depth copy. Visible requires a valid resolved cameraDepthTexture at the selected stage; an MSAA attachment is not a fallback. Overlay stack cameras do not composite again, leaving overlay HUD above the outline. Base game cameras participate; SceneView requires debugging, and Preview/Reflection cameras do not participate. XR, TAA, dynamic resolution and partial camera viewports are not supported.
 
-Các group vẽ theo Priority tăng dần, cùng priority theo instance ID trong phiên; group sau alpha-composite lên group trước. Không gộp style giữa các group. Chi phí nhân theo group và camera.
+Opaque and alpha-clipped MeshRenderers support BaseMap/MainTex, texture transform, cutoff, BaseColor alpha and property blocks. Transparent targets, custom GPU vertex deformation, Skinned, LODGroup and static-batched targets are not declared supported by the renderer collector. Use an explicit mesh source for a proxy. Ordinary callers do not need to manage Render Graph textures.
 
-Dev bật ConservativeRoi hoặc cache Static/ExplicitRevision khi phù hợp. Mặc định EveryRender và full viewport. ROI pad width + 1 pixel, gộp bounds thành một vùng conservative; thiếu/không tin bounds hoặc cắt near plane dùng full viewport. Cache chỉ giữ mask/texture target depth theo camera/group/descriptor, compositor luôn kiểm scene depth hiện hành. Static yêu cầu caller giữ geometry tĩnh hoặc Invalidate; ExplicitRevision cần tăng revision khi đổi vertex trên cùng Mesh. Camera, matrix, mesh, source revision, coverage và descriptor đổi sẽ rebuild; không giữ TextureHandle qua frame.
+Groups render by ascending Priority, then instance ID within the session; later groups alpha-composite over earlier groups. Styles do not merge across groups. Work and storage scale with groups and cameras.
 
-## Yêu cầu
+### ROI and cache contract
 
-### Phụ thuộc
+Enable `ConservativeRoi` or select Static/ExplicitRevision caching when appropriate. EveryRender and a full viewport remain the defaults. ROI expands projected bounds by `ceil(radius) + 1`; unknown/nonfinite bounds or a near-plane crossing use the full viewport. Field work also includes its propagation dependency halo: wide JFA uses twice the initial power-of-two jump, while disk work includes its sampling reach. Scissoring work does not mean textures are allocated at ROI size; persistent textures still use the target descriptor, and clears remain part of the cost.
 
-| Package | Version | Cách có và dùng cho |
+Static requires callers to keep geometry stable or invalidate it. ExplicitRevision requires a revision change when editing vertices on the same Mesh. Cache identity includes camera projection, owner/source/explicit revisions, membership, mesh/submesh, transforms and alpha-clip inputs. Field identity also includes mask generation, descriptor/formats, radius, algorithm mode and output/work regions. Tint is applied during composition rather than baked into cached fields.
+
+With caching enabled, AlwaysVisible can retain tint-independent coverage in R32 float, with RGBA32 float fallback. It does not quantize cached coverage to R8 or half precision. When neither full-float format is supported, it retains the direct coverage path rather than promising a cached field. Visible retains mask/nearest target depth and, for the wide path, RG32 float nearest seeds. Its compositor still reads current scene depth at both seed and destination each render. Thin Visible disk dilation remains live; there is no cached final visibility image. Render Graph TextureHandles never persist across frames; persistent RTHandles are imported into each graph.
+
+Replaced textures and captured materials share an enclosing rendering-context lifetime. A generation still used by an admitted or recorded graph is retired instead of destroyed immediately; the shared tracker keeps the admitted context history when a pass is created after that context begins. Recursive public SRP render requests are unsupported and are not a validated rendering path. Early supported Editor/player hooks install the shared tracker. If initialization first occurs too late, or context ordering becomes untrusted, new work reports Unsupported. Already used resources can remain quarantined until a genuine reload/teardown rather than being released at a guessed boundary. This conservative abnormal-path limitation is not a zero-leak guarantee. Resource formats, pass/work counters, output and memory/performance must be measured on the actual workload; this contract promises no fixed frame rate.
+
+## Requirements
+
+### Dependencies
+
+| Package | Version | Source and purpose |
 | --- | --- | --- |
-| Odin Inspector | — | Cài thủ công từ Unity Asset Store, cần giấy phép Odin. Cung cấp Inspector và define `ODIN_INSPECTOR` để bật các assembly của pack. |
-| `com.riseon.utils` | 6.1.0 | Registry RiseOn; DirectionExt, Inspector và SettingsIssue |
-| `com.unity.burst` | 1.8.29 | Unity Registry; EDT/blur jobs |
-| `com.unity.mathematics` | 1.3.3 | Unity Registry; toán field |
-| `com.unity.render-pipelines.universal` | 17.3.0 | Unity Registry; shader URP và Render Graph |
-| `com.unity.ugui` | 2.0.0 | Unity Registry; Graphic/Canvas |
-| `com.unity.modules.ui` | 1.0.0 | Unity Registry; CanvasRenderer |
+| Odin Inspector | — | Install a licensed copy from Unity Asset Store; provides the Inspector and `ODIN_INSPECTOR` assembly gate. |
+| `com.riseon.utils` | 6.1.0 | RiseOn registry; DirectionExt, Inspector and SettingsIssue. |
+| `com.unity.burst` | 1.8.29 | Unity registry; EDT/blur jobs. |
+| `com.unity.mathematics` | 1.3.3 | Unity registry; field mathematics. |
+| `com.unity.render-pipelines.universal` | 17.3.0 | Unity registry; URP shaders and Render Graph. |
+| `com.unity.ugui` | 2.0.0 | Unity registry; Graphic/Canvas. |
+| `com.unity.modules.ui` | 1.0.0 | Unity registry; CanvasRenderer. |
 
-Dev dùng Unity 6000.3. LitMotion 2.0+ hoặc DOTween là adapter tùy chọn cho `IOutline.Color`, dùng chung các họ. Thiếu Odin tạo diagnostic rõ ở Requirements; các asmdef còn lại không compile.
+Use Unity 6000.3. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
 
-Reviewer đọc [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/main/CONTRIBUTING.md) và [CHANGELOG](CHANGELOG.md). Compile không thay ảnh/GPU/build stripping hoặc phép đo thiết bị.
+See [Tests](Tests/README.md), [CONTRIBUTING](CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
 
-## Lịch sử thay đổi
+## Change log
 
-Người tích hợp đọc [CHANGELOG](CHANGELOG.md). Pack mới không cung cấp shim, MovedFrom hay chuyển dữ liệu của Outline2D; việc tích hợp game là bước riêng.
+See [CHANGELOG](CHANGELOG.md). Outline does not provide compatibility shims, MovedFrom attributes or automatic Outline2D data migration. Game integration is a separate step.
 
-## Giấy phép
+## License
 
-Dev đọc [MIT](LICENSE.md).
+See the [MIT license](LICENSE.md).
