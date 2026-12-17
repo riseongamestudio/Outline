@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.4] - 2026-12-18
+
+### Fixed
+- Remove the obsolete `com.unity.ugui` package dependency. Unity 6000.7 provides the UI module in the Editor; Graphic and Canvas support remains in the package.
+
 ## [1.0.3] - 2026-12-13
 
 ### Changed

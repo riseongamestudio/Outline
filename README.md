@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.3"}
+{"com.riseon.outline": "1.0.4"}
 ```
 <!-- /riseon:self-install -->
 
@@ -110,7 +110,6 @@ Replaced textures and captured materials share an enclosing rendering-context li
 | `com.unity.burst` | 1.8.29 | Unity registry; EDT/blur jobs. |
 | `com.unity.mathematics` | 1.3.3 | Unity registry; field mathematics. |
 | `com.unity.render-pipelines.universal` | 17.3.0 | Unity registry; URP shaders and Render Graph. |
-| `com.unity.ugui` | 2.0.0 | Unity registry; Graphic/Canvas. |
 | `com.unity.modules.ui` | 1.0.0 | Unity registry; CanvasRenderer. |
 
 Use Unity 6000.3. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
