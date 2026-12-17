@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.5] - 2026-12-18
+
+### Fixed
+
+- Use Unity 6.7 EntityId APIs for owner and group ordering while retaining the InstanceID fallback on earlier Unity 6 releases.
+- Require Utils 6.1.3, whose Unity 6.7 editor paths use the EntityId compatibility branch.
+
 ## [1.0.4] - 2026-12-18
 
 ### Fixed

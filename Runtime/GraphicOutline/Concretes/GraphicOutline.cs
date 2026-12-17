@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.Sprites;
@@ -38,10 +38,18 @@ namespace RiseOn.Outline {
             inObject = false;
             SuppressDuringCapture(false);
         }
+        private int OwnerId() {
+#if UNITY_6000_7_OR_NEWER
+            return unchecked((int)UnityEngine.EntityId.ToULong(GetEntityId()));
+#else
+            return GetInstanceID();
+#endif
+        }
+
         protected override void OnEnable() {
             var image = GetComponent<Image>();
             if (image != null && image.material != null && image.material.shader.name == "RiseOn/Outline/GraphicInObject") {
-                var inherited = image.material.HasProperty("_C1Owner") && image.material.GetInt("_C1Owner") != 0 && image.material.GetInt("_C1Owner") != GetInstanceID();
+                var inherited = image.material.HasProperty("_C1Owner") && image.material.GetInt("_C1Owner") != 0 && image.material.GetInt("_C1Owner") != OwnerId();
                 if (inherited && authoredMaterial != null) image.material = authoredMaterial;
                 else if (!inherited) authoredMaterial = image.material;
             }
@@ -67,7 +75,7 @@ namespace RiseOn.Outline {
                 original = image.material;
                 authoredMaterial = original;
                 instance = new Material(original) { hideFlags = HideFlags.HideAndDontSave };
-                instance.SetInt("_C1Owner", GetInstanceID());
+                instance.SetInt("_C1Owner", OwnerId());
                 image.material = instance;
                 image.SetMaterialDirty();
             }

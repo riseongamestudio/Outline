@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -302,7 +302,15 @@ namespace RiseOn.Outline {
                 if (width <= 0 || height <= 0) return;
                 var viewProjection = GL.GetGPUProjectionMatrix(cameraData.GetProjectionMatrix(), true) * cameraData.GetViewMatrix();
                 var groups = new List<Outline3DBase>(Outline3DRegistry.Groups);
-                groups.Sort((a, b) => a.Priority != b.Priority ? a.Priority.CompareTo(b.Priority) : a.GetInstanceID().CompareTo(b.GetInstanceID()));
+                groups.Sort((a, b) => {
+                    var priority = a.Priority.CompareTo(b.Priority);
+                    if (priority != 0) return priority;
+#if UNITY_6000_7_OR_NEWER
+                    return UnityEngine.EntityId.ToULong(a.GetEntityId()).CompareTo(UnityEngine.EntityId.ToULong(b.GetEntityId()));
+#else
+                    return a.GetInstanceID().CompareTo(b.GetInstanceID());
+#endif
+                });
                 foreach (var group in groups) {
                     if (group == null || !group.Accepts(camera)) continue;
                     var elements = group.Snapshot(camera, out var bounds, out var revision);
