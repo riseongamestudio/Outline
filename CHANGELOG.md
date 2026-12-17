@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.6] - 2026-12-18
+
+### Fixed
+
+- Publish the EntityId and Utils 6.1.3 compatibility fix after the immutable 1.0.5 release candidate failed source-format validation.
+
 ## [1.0.5] - 2026-12-18
 
 ### Fixed
