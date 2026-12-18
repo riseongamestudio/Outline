@@ -17,6 +17,10 @@ namespace RiseOn.Outline {
             min -= Vector2.one * padding; max += Vector2.one * padding;
             return Rect.MinMaxRect(Mathf.Clamp(Mathf.Floor(min.x), 0, width), Mathf.Clamp(Mathf.Floor(min.y), 0, height), Mathf.Clamp(Mathf.Ceil(max.x), 0, width), Mathf.Clamp(Mathf.Ceil(max.y), 0, height));
         }
+        internal static int FirstJump(float radius, int width, int height) => Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Min(radius, Mathf.Max(width, height))));
+        // Dependency closure, including the extra one-pixel refinement, not just the visible ring radius.
+        internal static int JumpHalo(float radius, int width, int height) => FirstJump(radius, width, height) * 2;
+        internal static Rect Expand(Rect output, int halo, int width, int height) => Rect.MinMaxRect(Mathf.Max(0, output.xMin - halo), Mathf.Max(0, output.yMin - halo), Mathf.Min(width, output.xMax + halo), Mathf.Min(height, output.yMax + halo));
         private static bool Finite(Vector3 value) { return float.IsFinite(value.x) && float.IsFinite(value.y) && float.IsFinite(value.z); }
     }
 }

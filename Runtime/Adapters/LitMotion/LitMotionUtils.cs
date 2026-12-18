@@ -6,7 +6,7 @@ namespace RiseOn.Outline.LitMotion {
     /// <summary>
     /// LitMotion bindings for <see cref="IOutline.Color"/>, the same set LitMotion has for a SpriteRenderer's color.
     /// </summary>
-    public static class LitMotionUtils {
+    public static class LitMotionCore {
         /// <summary>Create a motion and bind it to the outline's color.</summary>
         public static MotionHandle BindToColor<TOptions, TAdapter>(this MotionBuilder<Color, TOptions, TAdapter> builder, IOutline outline)
             where TOptions : unmanaged, IMotionOptions

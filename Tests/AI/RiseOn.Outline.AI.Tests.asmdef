@@ -1,0 +1,19 @@
+{
+  "name": "RiseOn.Outline.AI.Tests",
+  "rootNamespace": "RiseOn.Outline.AI.Tests",
+  "references": [
+    "RiseOn.Outline.Editor",
+    "RiseOn.Core.Editor",
+    "RiseOn.Outline"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "defineConstraints": [
+    "ODIN_INSPECTOR"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ],
+  "autoReferenced": false
+}

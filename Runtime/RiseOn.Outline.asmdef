@@ -2,7 +2,7 @@
   "name": "RiseOn.Outline",
   "rootNamespace": "RiseOn.Outline",
   "references": [
-    "RiseOn.Utils",
+    "RiseOn.Core",
     "Unity.Burst",
     "Unity.Mathematics",
     "Unity.RenderPipelines.Universal.Runtime",

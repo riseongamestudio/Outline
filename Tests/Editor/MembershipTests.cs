@@ -75,6 +75,44 @@ namespace RiseOn.Outline.Tests {
             Assert.Less(cropped.width,512); Assert.Greater(cropped.width,80);
             Assert.IsTrue(cropped.Contains(new Vector2(256,256)));
         }
+        [TestCase(5.184f)]
+        [TestCase(8f)]
+        [TestCase(8.001f)]
+        public void JumpWorkClosureMatchesUnboundedPropagation(float radius) {
+            const int width = 63, height = 47;
+            var random = new System.Random(173);
+            var mask = new bool[width, height];
+            for (var y = 0; y < height; ++y) for (var x = 0; x < width; ++x) mask[x, y] = random.Next(11) == 0;
+            foreach (var output in new[] {new Rect(24, 18, 7, 5), new Rect(0, 0, 4, 6), new Rect(width - 6, height - 3, 6, 3)}) {
+                var work = OutlineRoi.Expand(output, OutlineRoi.JumpHalo(radius, width, height), width, height);
+                var reference = PropagateSeeds(mask, new Rect(0, 0, width, height), OutlineRoi.FirstJump(radius, width, height));
+                var bounded = PropagateSeeds(mask, work, OutlineRoi.FirstJump(radius, width, height));
+                for (var y = (int)output.yMin; y < output.yMax; ++y) for (var x = (int)output.xMin; x < output.xMax; ++x) Assert.AreEqual(reference[x, y], bounded[x, y], "Cropping must preserve every seed dependency at " + x + "," + y);
+            }
+            Assert.AreEqual(new Rect(0, 0, width, height), OutlineRoi.Expand(new Rect(0, 0, width, height), 100, width, height));
+        }
+        private static Vector2Int[,] PropagateSeeds(bool[,] mask, Rect work, int firstJump) {
+            var width = mask.GetLength(0); var height = mask.GetLength(1); var none = new Vector2Int(-1, -1);
+            var current = new Vector2Int[width, height];
+            for (var y = 0; y < height; ++y) for (var x = 0; x < width; ++x) current[x, y] = work.Contains(new Vector2(x, y)) && mask[x, y] ? new Vector2Int(x, y) : none;
+            var steps = new List<int>(); for (var step = firstJump; step > 0; step >>= 1) steps.Add(step); steps.Add(1);
+            foreach (var step in steps) {
+                var next = new Vector2Int[width, height];
+                for (var y = 0; y < height; ++y) for (var x = 0; x < width; ++x) {
+                    var best = none; var distance = int.MaxValue;
+                    if (work.Contains(new Vector2(x, y))) for (var dy = -1; dy <= 1; ++dy) for (var dx = -1; dx <= 1; ++dx) {
+                        var qx = x + dx * step; var qy = y + dy * step;
+                        if (qx < 0 || qx >= width || qy < 0 || qy >= height) continue;
+                        var candidate = current[qx, qy]; if (candidate.x < 0) continue;
+                        var squared = (candidate - new Vector2Int(x, y)).sqrMagnitude;
+                        if (squared < distance) { distance = squared; best = candidate; }
+                    }
+                    next[x, y] = best;
+                }
+                current = next;
+            }
+            return current;
+        }
         [TestCase(0, 255, false)]
         [TestCase(4, 127, false)]
         [TestCase(4, 255, true)]

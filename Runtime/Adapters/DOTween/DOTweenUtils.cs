@@ -8,7 +8,7 @@ namespace RiseOn.Outline.DOTween {
     /// DOTween shortcuts for <see cref="IOutline.Color"/>, the same set DOTween has for a SpriteRenderer's color.<br/>
     /// Each tween takes the outline as its target, so DOKill and the other filtered operations reach it.
     /// </summary>
-    public static class DOTweenUtils {
+    public static class DOTweenCore {
         /// <summary>Tweens the outline's color to the given value.</summary>
         public static TweenerCore<Color, Color, ColorOptions> DOColor(this IOutline target, Color endValue, float duration) {
             var tween = DG.Tweening.DOTween.To(() => target.Color, x => target.Color = x, endValue, duration);

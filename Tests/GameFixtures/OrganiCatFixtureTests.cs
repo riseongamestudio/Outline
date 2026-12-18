@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.TestTools;
-using Old = RiseOn.Outline2D;
+using Old = RiseOn.Outline;
 using Object = UnityEngine.Object;
 namespace RiseOn.Outline.GameFixtures.Tests {
     public class OrganiCatFixtureTests {
@@ -22,8 +22,8 @@ namespace RiseOn.Outline.GameFixtures.Tests {
             var art=Resources.LoadAll<Sprite>("BoxArt");Assert.IsNotEmpty(art,"Copy the Box sprite textures into this sandbox.");
             var lid=new GameObject("Box lid");lid.transform.SetParent(root.transform,false);var sprite=lid.AddComponent<SpriteRenderer>();sprite.sprite=art.OrderByDescending(value=>value.rect.width*value.rect.height).First();sprite.sharedMaterial=new Material(Shader.Find("Universal Render Pipeline/2D/Sprite-Unlit-Default"));
             var size=sprite.bounds.size;lid.transform.localScale=Vector3.one*(1.6f/Mathf.Max(size.x,size.y));lid.transform.localPosition=new Vector3(.7f,.3f,0);
-            var old=RiseOn.Outline.RenderTests.ReferenceFixture.Add<Old.OutlineRenderer>(root,"RiseOn/Outline2D/OutlineRenderer");var current=root.AddComponent<RendererOutlineGroup>();current.enabled=false;
-            old.Color=current.Color=new Color(1,.95f,.87f,1);old.SortingOrder=current.SortingOrder=10;old.WidthRange=current.WidthRange=new Vector2(.16f,.24f);old.OrthoRange=current.OrthoRange=new Vector2(3,10);old.ShadowDirection=current.ShadowDirection=new RiseOn.Utils.DirectionExt(300);old.ShadowEnabled=current.ShadowEnabled=true;old.ShadowColor=current.ShadowColor=new Color(0,0,0,.6f);old.ShadowDistanceRange=current.ShadowDistanceRange=new Vector2(.16f,.24f);old.ShadowSoftnessRange=current.ShadowSoftnessRange=new Vector2(.12f,.16f);
+            var old=RiseOn.Outline.RenderTests.ReferenceFixture.Add<Old.OutlineRenderer>(root,"RiseOn/Outline/OutlineRenderer");var current=root.AddComponent<RendererOutlineGroup>();current.enabled=false;
+            old.Color=current.Color=new Color(1,.95f,.87f,1);old.SortingOrder=current.SortingOrder=10;old.WidthRange=current.WidthRange=new Vector2(.16f,.24f);old.OrthoRange=current.OrthoRange=new Vector2(3,10);old.ShadowDirection=current.ShadowDirection=new RiseOn.Core.DirectionExt(300);old.ShadowEnabled=current.ShadowEnabled=true;old.ShadowColor=current.ShadowColor=new Color(0,0,0,.6f);old.ShadowDistanceRange=current.ShadowDistanceRange=new Vector2(.16f,.24f);old.ShadowSoftnessRange=current.ShadowSoftnessRange=new Vector2(.12f,.16f);
             var op=Old.OutlinePerformanceProfile.Default;op.Latency=Old.OutlineLatency.Immediate;op.Quality=Old.OutlineQuality.Fast;old.Performance=op;
             var np=OutlinePerformanceProfile.Default;np.Latency=OutlineLatency.Immediate;np.Quality=OutlineQuality.Fast;current.Performance=np;
             var members=new Renderer[]{cat.GetComponent<MeshRenderer>(),sprite};

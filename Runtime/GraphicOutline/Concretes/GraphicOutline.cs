@@ -13,6 +13,18 @@ namespace RiseOn.Outline {
         private Material original;
         private Material instance;
         private bool inObject;
+        // Material override tags are not shader inputs. Keep the full owner identity so two owners can never
+        // inherit one another's C1 material through a 32-bit hash collision.
+        private const string OwnerTag = "RiseOn.Outline.Owner";
+        private string OwnerIdentity {
+            get {
+#if UNITY_6000_7_OR_NEWER
+                return GetEntityId().ToString();
+#else
+                return GetInstanceID().ToString();
+#endif
+            }
+        }
         private OutlineInObjectGate.Padding padding;
         public override void Invalidate() {
             padding = default;
@@ -41,7 +53,7 @@ namespace RiseOn.Outline {
         protected override void OnEnable() {
             var image = GetComponent<Image>();
             if (image != null && image.material != null && image.material.shader.name == "RiseOn/Outline/GraphicInObject") {
-                var inherited = image.material.HasProperty("_C1Owner") && image.material.GetInt("_C1Owner") != 0 && image.material.GetInt("_C1Owner") != GetInstanceID();
+                var inherited = image.material.GetTag(OwnerTag, false, "") is { Length: > 0 } owner && owner != OwnerIdentity;
                 if (inherited && authoredMaterial != null) image.material = authoredMaterial;
                 else if (!inherited) authoredMaterial = image.material;
             }
@@ -67,7 +79,7 @@ namespace RiseOn.Outline {
                 original = image.material;
                 authoredMaterial = original;
                 instance = new Material(original) { hideFlags = HideFlags.HideAndDontSave };
-                instance.SetInt("_C1Owner", GetInstanceID());
+                instance.SetOverrideTag(OwnerTag, OwnerIdentity);
                 image.material = instance;
                 image.SetMaterialDirty();
             }

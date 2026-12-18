@@ -2,20 +2,42 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Migration for `com.riseon.outline@2.0.0`: the package ID remains `com.riseon.outline`. Use namespace `RiseOn.Outline`. Update assembly references and singular RiseOn settings/resource paths together. No compatibility aliases are provided.
+
+## [1.0.3] - 2026-12-13
+
+### Changed
+- Skip distance samples that cannot affect AlwaysVisible outline coverage for radii above 4 and up to 6.5 render pixels. The output width, tint and depth rules are unchanged.
+
+## [1.0.2] - 2026-12-13
+
+### Fixed
+- Rebuild AlwaysVisible coverage in two full-resolution distance passes for radii above 4 and up to 6.5 render pixels on supported devices. This keeps the same width and tint controls. Visible groups continue to use live scene depth.
+
+## [1.0.1] - 2026-12-13
+
+### Fixed
+- Read exact texels when propagating wide outlines and separate the OpenGL ES 3 coverage and depth draws to keep their outputs distinct. The jump-flood shader now targets shader model 3.5. On unsupported devices, the disk fallback remains limited to 32 render pixels.
+- Cache full-precision, tint-independent Outline3D coverage for AlwaysVisible groups and wide nearest-seed fields for Visible groups, while retaining current scene-depth tests for Visible output. Include the complete jump dependency halo in conservative field work and avoid requesting scene depth for coverage-only cameras.
+- Retire replaced cached textures and captured materials through their shared enclosing rendering context. Install lifetime tracking before renderer/pass creation; retire resources only at a trusted enclosing context boundary. Expose internal executed mask, field, seed, jump and work-region diagnostics for package verification.
+- Keep viewport-pixel scissors independent of texture sampling origins when composing to a backbuffer; retain the required sampling UV transform.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added
-- Tạo pack Outline độc lập, có Sticker và UI theo hai cách gắn tại chỗ hoặc drawer nhóm.
-- Tách interface màu, capture và membership; runtime override không sửa defaults và capture cũ không được hiện lại sau thay nhóm.
-- Giữ profile, field, bóng và sorting của Sticker; thêm projection camera orthographic và geometry không có texture.
-- Thêm nhóm 3D với mask/depth riêng, dilation/JFA, width theo output, nguồn mesh instance và chẩn đoán capability.
-- Thêm trang kiểm setup Graphics/Quality theo từng họ; Fix chỉ chạy khi dev bấm.
-- Có ROI conservative và cache mask opt-in, giữ scene depth hiện hành ở compositor.
-- Auto có thể dùng C1 cho Sticker FullRect có padding và Image Simple không mask trên D3D11 Linear, với cùng độ phủ trong fixture ảnh của Separate.
+- Introduced the separate Outline package, with per-object and group components for Sticker and UI output.
+- Separated color, capture and membership interfaces. Runtime overrides do not change authored defaults, and an old capture cannot reappear after replacing group membership.
+- Retained Sticker profiles, fields, shadows and sorting, and added orthographic camera projection and support for untextured geometry.
+- Added depth-aware 3D groups with dedicated mask/depth targets, dilation/JFA, output-relative width, mesh-instance sources and capability diagnostics.
+- Added a setup page that checks Graphics/Quality configuration by rendering family. Fix actions run only when explicitly selected.
+- Added opt-in conservative ROI and mask caching while retaining current scene-depth evaluation in the compositor.
+- Allowed Auto to select C1 for a padded FullRect Sticker or an unmasked Simple Image on D3D11 Linear, with coverage checked against Separate in the image fixture.
 
 ### Fixed
-- Sticker Auto giữ viền Separate khi game đặt MaterialPropertyBlock theo slot và xét lại C1 khi bỏ block.
-- Sticker Auto xét lại geometry trên cùng Sprite và dùng Separate khi mesh thiếu vùng phủ. Khi khôi phục FullRect, Auto dùng lại kết quả kiểm alpha nếu texture giữ nguyên.
-- Scale Sticker, resize Image và đổi width dùng lại kết quả kiểm alpha và padding cho đến khi art đổi hoặc được invalidate.
-- Hai drawer nhóm ẩn điều khiển Backend trong Inspector và báo lý do luôn dùng Separate.
-- Outline3D giải quyết nguồn proxy và trạng thái tham gia trước khi chẩn đoán kiểu renderer. Tắt một renderer ngoài phạm vi hỗ trợ giữ viền của mesh đang vẽ.
+- Sticker Auto retains Separate output when slot 0 has a MaterialPropertyBlock, and rechecks C1 after that block is removed.
+- Sticker Auto rechecks changes to geometry on the same Sprite and uses Separate when coverage is insufficient. Restoring FullRect can reuse the alpha check while the texture is unchanged.
+- Sticker scaling, Image resizing and width changes reuse alpha/padding checks until artwork changes or is invalidated.
+- Both group components hide Backend controls and explain that they always use Separate.
+- Outline3D resolves proxy sources and participation before diagnosing renderer types. Disabling an unsupported renderer does not remove the outline of a participating mesh.

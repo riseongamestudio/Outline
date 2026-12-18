@@ -3,10 +3,10 @@
   "rootNamespace": "RiseOn.Outline.RenderTests",
   "references": [
     "RiseOn.Outline",
-    "RiseOn.Outline2D",
+    "RiseOn.Outline",
     "UnityEngine.UI",
     "Unity.RenderPipelines.Universal.Runtime",
-    "RiseOn.Utils",
+    "RiseOn.Core",
     "Unity.RenderPipelines.Core.Runtime"
   ],
   "defineConstraints": [
@@ -15,7 +15,7 @@
   ],
   "versionDefines": [
     {
-      "name": "com.riseon.outline2d",
+      "name": "com.riseon.outline",
       "expression": "3.0.0",
       "define": "OUTLINE_SUPPORT_TEST_REFERENCE"
     }

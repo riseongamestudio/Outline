@@ -1,3 +1,3 @@
 # RendererOutlineBase
 
-Dev dùng RendererOutline hoặc RendererOutlineGroup. Base chia sẻ capture/style; output là con ẩn, SortingLayer/Order trong context drawer. LocalPlane cần anchor bám nhóm; ViewCamera cần camera ortho tường minh. Mesh không texture không bị bỏ khỏi silhouette.
+Use `RendererOutline` or `RendererOutlineGroup`. The base shares capture and style behavior. Output is a hidden child using the owner's SortingLayer/Order context. LocalPlane needs an anchor that follows the group; ViewCamera needs an explicit orthographic camera. Untextured meshes still contribute to the silhouette.

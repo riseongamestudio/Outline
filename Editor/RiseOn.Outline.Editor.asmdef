@@ -3,7 +3,7 @@
   "rootNamespace": "RiseOn.Outline.Editor",
   "references": [
     "RiseOn.Outline",
-    "RiseOn.Utils.Editor",
+    "RiseOn.Core.Editor",
     "Unity.RenderPipelines.Core.Runtime",
     "Unity.RenderPipelines.Core.Editor",
     "Unity.RenderPipelines.Universal.Runtime",

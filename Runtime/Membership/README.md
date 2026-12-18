@@ -1,5 +1,5 @@
 # Membership
 
-Người bảo trì dùng một OutlineTargets cho mỗi owner. Defaults giữ trong scene/prefab; runtime snapshot và cờ participation không serialize. Mỗi scan kiểm Unity-null, active/enabled, sprite/flip; không hash geometry của Mesh vì caller có FrameInterval/Invalidate/revision.
+Each owner has its own OutlineTargets. Defaults live in the scene/prefab; runtime snapshots and participation flags are not serialized. Each scan checks Unity-null, active/enabled state and sprite/flip changes. It does not hash a Mesh's vertex data; callers use FrameInterval, `Invalidate()` or a source revision as appropriate.
 
-Output marker giữ owner để clone và nhiều drawer cùng GameObject không xóa output của nhau. Dispose của group không dispose provider hoặc thay material/enable state do game sở hữu.
+Output markers retain ownership so cloning and multiple components on one GameObject do not delete each other's output. Disposing a group does not dispose a provider or change caller-owned materials or enabled state.
