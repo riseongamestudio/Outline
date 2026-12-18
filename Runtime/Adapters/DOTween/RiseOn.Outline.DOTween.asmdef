@@ -1,19 +1,19 @@
 {
-    "name": "RiseOn.Outline.DOTween",
-    "rootNamespace": "RiseOn.Outline.DOTween",
-    "references": [
-        "RiseOn.Outline"
-    ],
-    "includePlatforms": [],
-    "excludePlatforms": [],
-    "allowUnsafeCode": false,
-    "overrideReferences": false,
-    "precompiledReferences": [],
-    "autoReferenced": true,
-    "defineConstraints": [
-        "ODIN_INSPECTOR",
-        "DOTWEEN"
-    ],
-    "versionDefines": [],
-    "noEngineReferences": false
+  "name": "RiseOn.Outline.DOTween",
+  "rootNamespace": "RiseOn.Outline.DOTween",
+  "references": [
+    "RiseOn.Outline"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "DOTWEEN",
+    "ODIN_INSPECTOR_4"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false
 }

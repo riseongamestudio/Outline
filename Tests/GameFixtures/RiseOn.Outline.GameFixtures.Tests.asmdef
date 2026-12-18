@@ -3,16 +3,15 @@
   "rootNamespace": "RiseOn.Outline.GameFixtures.Tests",
   "references": [
     "RiseOn.Outline",
-    "RiseOn.Outline",
     "spine-unity",
     "Unity.RenderPipelines.Universal.Runtime",
     "RiseOn.Outline.RenderTests",
     "RiseOn.Core"
   ],
   "defineConstraints": [
-    "ODIN_INSPECTOR",
     "OUTLINE_SUPPORT_TEST_SPINE",
-    "OUTLINE_SUPPORT_TEST_REFERENCE"
+    "OUTLINE_SUPPORT_TEST_REFERENCE",
+    "ODIN_INSPECTOR_4"
   ],
   "versionDefines": [
     {

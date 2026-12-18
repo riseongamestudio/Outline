@@ -3,15 +3,14 @@
   "rootNamespace": "RiseOn.Outline.RenderTests",
   "references": [
     "RiseOn.Outline",
-    "RiseOn.Outline",
     "UnityEngine.UI",
     "Unity.RenderPipelines.Universal.Runtime",
     "RiseOn.Core",
     "Unity.RenderPipelines.Core.Runtime"
   ],
   "defineConstraints": [
-    "ODIN_INSPECTOR",
-    "OUTLINE_SUPPORT_TEST_REFERENCE"
+    "OUTLINE_SUPPORT_TEST_REFERENCE",
+    "ODIN_INSPECTOR_4"
   ],
   "versionDefines": [
     {
