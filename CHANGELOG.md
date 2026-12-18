@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.7] - 2026-12-19
+
+- Release the Unity 6000.7 outline package with Odin Inspector 4.1 under `ODIN_INSPECTOR_4_1`.
+
+
 ## [1.0.3] - 2026-12-13
 
 ### Changed
