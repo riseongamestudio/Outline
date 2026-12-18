@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.6"}
+{"com.riseon.outline": "1.0.7"}
 ```
 <!-- /riseon:self-install -->
 

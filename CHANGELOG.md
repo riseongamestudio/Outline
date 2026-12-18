@@ -1,3 +1,7 @@
+## [1.0.7] - 2026-12-18
+
+- Release corrected Odin Inspector 4.1 package metadata.
+
 # Changelog
 
 ## [1.0.6] - 2026-12-18
