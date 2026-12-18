@@ -12,9 +12,9 @@
   "precompiledReferences": [],
   "autoReferenced": true,
   "defineConstraints": [
-    "OUTLINE_SUPPORT_LITMOTION",
-    "ODIN_INSPECTOR_4_1"
-  ],
+  "OUTLINE_SUPPORT_LITMOTION",
+  "ODIN_INSPECTOR_4_1"
+],
   "versionDefines": [
     {
       "name": "com.annulusgames.lit-motion",
