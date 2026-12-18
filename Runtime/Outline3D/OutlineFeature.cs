@@ -295,8 +295,8 @@ namespace RiseOn.Outline {
             internal OutlinePass(Material[] masks, Material composite, Material jfa) {
                 this.masks = masks; this.composite = composite; this.jfa = jfa;
                 materials = new OutlineRenderingLifetime.Lease(() => {
-                    foreach (var material in masks) CoreCore.Destroy(material);
-                    CoreCore.Destroy(composite); CoreCore.Destroy(jfa);
+                    foreach (var material in masks) CoreUtils.Destroy(material);
+                    CoreUtils.Destroy(composite); CoreUtils.Destroy(jfa);
                 });
             }
             internal void Admit() { materials.Use(); }

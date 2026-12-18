@@ -1,6 +1,6 @@
 # RiseOn Outline
 
-Use `com.riseon.outline` for merged Sticker, uGUI and depth-aware 3D silhouettes. Outline has its own package identity and GUIDs and can coexist with an archived Outline installation during a manual migration. Outline is retired; new integrations use Outline. It does not replace components or migrate game data automatically.
+Use `com.riseon.outline` for merged Sticker, uGUI and depth-aware 3D silhouettes. Outline has its own package identity and GUIDs and can be installed alongside Outline2D. It does not replace components or migrate game data automatically.
 
 ## Contents
 
@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "2.0.0"}
+{"com.riseon.outline": "1.0.3"}
 ```
 <!-- /riseon:self-install -->
 
@@ -106,7 +106,7 @@ Replaced textures and captured materials share an enclosing rendering-context li
 | Package | Version | Source and purpose |
 | --- | --- | --- |
 | Odin Inspector | — | Install a licensed copy from Unity Asset Store; provides the Inspector and `ODIN_INSPECTOR` assembly gate. |
-| `com.riseon.core` | 7.0.0 | RiseOn registry; DirectionExt, Inspector and SettingsIssue. |
+| `com.riseon.utils` | 6.1.0 | RiseOn registry; DirectionExt, Inspector and SettingsIssue. |
 | `com.unity.burst` | 1.8.29 | Unity registry; EDT/blur jobs. |
 | `com.unity.mathematics` | 1.3.3 | Unity registry; field mathematics. |
 | `com.unity.render-pipelines.universal` | 17.3.0 | Unity registry; URP shaders and Render Graph. |
@@ -119,13 +119,8 @@ See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio
 
 ## Change log
 
-See [CHANGELOG](CHANGELOG.md). Outline does not provide compatibility shims, MovedFrom attributes or automatic Outline data migration. Game integration is a separate step.
+See [CHANGELOG](CHANGELOG.md). Outline does not provide compatibility shims, MovedFrom attributes or automatic Outline2D data migration. Game integration is a separate step.
 
 ## License
 
 See the [MIT license](LICENSE.md).
-
-
-## Migration and Unity versions
-
-See [MIGRATION](MIGRATION.md) for Core/Serialization dependencies, preserved asset identities, retired reference fixtures and Unity 6000.3/6000.7 paths. This checkout prepares 2.0.0; it does not assert a published 2.0.0 release.

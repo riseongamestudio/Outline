@@ -991,7 +991,7 @@ namespace RiseOn.Outline.RenderTests {
         }
         private static void WithImmediateEditorDestroy(Action action) {
 #if UNITY_EDITOR
-            // Exercise CoreCore.Destroy's paused Editor branch without leaving the test paused.
+            // Exercise CoreUtils.Destroy's paused Editor branch without leaving the test paused.
             var wasPaused = UnityEditor.EditorApplication.isPaused;
             try { UnityEditor.EditorApplication.isPaused = true; action(); }
             finally { UnityEditor.EditorApplication.isPaused = wasPaused; }

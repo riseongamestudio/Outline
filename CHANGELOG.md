@@ -1,6 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.3] - 2026-12-13
+
+### Changed
+- Skip distance samples that cannot affect AlwaysVisible outline coverage for radii above 4 and up to 6.5 render pixels. The output width, tint and depth rules are unchanged.
+
+## [1.0.2] - 2026-12-13
+
+### Fixed
+- Rebuild AlwaysVisible coverage in two full-resolution distance passes for radii above 4 and up to 6.5 render pixels on supported devices. This keeps the same width and tint controls. Visible groups continue to use live scene depth.
+
+## [1.0.1] - 2026-12-13
+
+### Fixed
+- Read exact texels when propagating wide outlines and separate the OpenGL ES 3 coverage and depth draws to keep their outputs distinct. The jump-flood shader now targets shader model 3.5. On unsupported devices, the disk fallback remains limited to 32 render pixels.
+- Cache full-precision, tint-independent Outline3D coverage for AlwaysVisible groups and wide nearest-seed fields for Visible groups, while retaining current scene-depth tests for Visible output. Include the complete jump dependency halo in conservative field work and avoid requesting scene depth for coverage-only cameras.
+- Retire replaced cached textures and captured materials through their shared enclosing rendering context. Install lifetime tracking before renderer/pass creation; retire resources only at a trusted enclosing context boundary. Expose internal executed mask, field, seed, jump and work-region diagnostics for package verification.
+- Keep viewport-pixel scissors independent of texture sampling origins when composing to a backbuffer; retain the required sampling UV transform.
 
 ### Changed
 
