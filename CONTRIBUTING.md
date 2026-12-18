@@ -1,6 +1,6 @@
 # Contributing to Outline
 
-Authors and reviewers follow the [RiseOn contribution process](https://github.com/riseongamestudio/upm/blob/c828f14202f77ead2ceb4c362be03f0cd00497c5/CONTRIBUTING.md).
+Authors and reviewers follow the [RiseOn contribution process](https://github.com/riseongamestudio/upm/blob/8131a8e7f3afa752e2476475a4333b51c2922558/CONTRIBUTING.md).
 
 Use the package's own reviewed immutable tooling pin and reusable workflow revision. Regenerate them through `update-tooling`; do not copy a digest from another package. Bootstrap verifies the pinned bytes before running tools.
 
