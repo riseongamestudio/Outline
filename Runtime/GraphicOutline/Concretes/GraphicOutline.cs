@@ -18,11 +18,7 @@ namespace RiseOn.Outline {
         private const string OwnerTag = "RiseOn.Outline.Owner";
         private string OwnerIdentity {
             get {
-#if UNITY_6000_7_OR_NEWER
                 return GetEntityId().ToString();
-#else
-                return GetInstanceID().ToString();
-#endif
             }
         }
         private OutlineInObjectGate.Padding padding;
