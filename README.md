@@ -106,7 +106,7 @@ Replaced textures and captured materials share an enclosing rendering-context li
 | Package | Version | Source and purpose |
 | --- | --- | --- |
 | Odin Inspector | — | Install a licensed copy from Unity Asset Store; provides the Inspector and `ODIN_INSPECTOR` assembly gate. |
-| `com.riseon.utils` | 6.1.0 | RiseOn registry; DirectionExt, Inspector and SettingsIssue. |
+| `com.riseon.core` | 6.1.0 | RiseOn registry; DirectionExt, Inspector and SettingsIssue. |
 | `com.unity.burst` | 1.8.29 | Unity registry; EDT/blur jobs. |
 | `com.unity.mathematics` | 1.3.3 | Unity registry; field mathematics. |
 | `com.unity.render-pipelines.universal` | 17.3.0 | Unity registry; URP shaders and Render Graph. |
