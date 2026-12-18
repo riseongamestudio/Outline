@@ -13,7 +13,7 @@
   "autoReferenced": true,
   "defineConstraints": [
     "OUTLINE_SUPPORT_LITMOTION",
-    "ODIN_INSPECTOR_4_1_4_1"
+    "ODIN_INSPECTOR_4_1"
   ],
   "versionDefines": [
     {
