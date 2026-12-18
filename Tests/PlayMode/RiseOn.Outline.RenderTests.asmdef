@@ -10,7 +10,7 @@
     "Unity.RenderPipelines.Core.Runtime"
   ],
   "defineConstraints": [
-    "ODIN_INSPECTOR",
+    "ODIN_INSPECTOR_4_1",
     "OUTLINE_SUPPORT_TEST_REFERENCE"
   ],
   "versionDefines": [
