@@ -119,7 +119,7 @@ See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio
 
 ## Change log
 
-See [CHANGELOG](CHANGELOG.md). Outline does not provide compatibility shims, MovedFrom attributes or automatic Outline2D data migration. Game integration is a separate step.
+See [CHANGELOG](CHANGELOG.md). Outline does not provide compatibility shims or automatic migration of retired 2D data. Game integration is a separate step.
 
 ## License
 
