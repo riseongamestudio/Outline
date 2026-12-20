@@ -8,6 +8,20 @@ using UnityEditor;
 
 namespace RiseOn.Outline.AI.Tests {
     public sealed class AiIssueProviderTests {
+        [TestCase("{}")]
+        [TestCase("{\"rendererPath\":\"Packages/fake.asset\"}")]
+        [TestCase("{\"rendererPath\":\"Assets/../Bad.asset\"}")]
+        [TestCase("{\"rendererPath\":\"Assets//Bad.asset\"}")]
+        [TestCase("{\"rendererPath\":\"Assets/Bad.asset\",\"force\":true}")]
+        public void InvalidRendererPathIsRejectedBeforeLookup(string input) {
+            Assert.Throws<ArgumentException>(() => IssueService.Preview(OutlineSetupAction.Feature, input));
+        }
+
+        [Test]
+        public void ResourcesDoesNotAcceptAnArbitraryDestination() {
+            Assert.Throws<ArgumentException>(() => IssueService.Preview(OutlineSetupAction.Resources, "{\"path\":\"Assets/Other.asset\"}"));
+        }
+
         const string Private = "private-renderer-name/path/identifier exception details";
         static SettingsIssue Issue(string subject = "setup", BuildTarget target = BuildTarget.NoTarget, bool blocking = false) =>
             new SettingsIssue(target, blocking, Private, "Private UI", () => throw new Exception("Callback must never run"))
@@ -64,10 +78,10 @@ namespace RiseOn.Outline.AI.Tests {
 
         [Test]
         public void PreviewCannotInvokeASetupCallback() {
-            Assert.That(IssueService.DescribeActions("outline"), Is.Empty);
+            Assert.That(IssueService.DescribeActions("outline").Select(x => x.id), Is.EquivalentTo(new[] { OutlineSetupAction.Resources, OutlineSetupAction.Feature }));
             var error = Assert.Throws<ArgumentException>(() => IssueService.Preview("outline.setup.fix", "{}"));
             Assert.That(error.Message, Is.EqualTo("Unknown action: outline.setup.fix"));
-            Assert.That(IssueService.DescribeActions("outline"), Is.Empty);
+            Assert.That(IssueService.DescribeActions("outline").Select(x => x.id), Is.EquivalentTo(new[] { OutlineSetupAction.Resources, OutlineSetupAction.Feature }));
         }
 
         static IEnumerable<SettingsIssue> FailingValidator() {
@@ -98,13 +112,13 @@ namespace RiseOn.Outline.AI.Tests {
         }
 
         [Test, Category("UnityRequired")]
-        public void CurrentValidatorCollectIsRepeatableAndHasNoActionSurface() {
+        public void CurrentValidatorCollectIsRepeatableWithExplicitActions() {
             var provider = new OutlineIssueProvider();
             var first = provider.Collect(new IssueCollectContext(BuildTarget.Android)).ToArray();
             var second = provider.Collect(new IssueCollectContext(BuildTarget.iOS)).ToArray();
             Assert.That(first.Select(x => x.id), Is.EquivalentTo(second.Select(x => x.id)));
             Assert.That(first.All(x => x.target == "all" && x.scope == "settings" && !x.blocking && x.severity == IssueSeverity.Warning && x.edit == null && x.fixes.Count == 0), Is.True);
-            Assert.That(IssueService.DescribeActions("outline"), Is.Empty);
+            Assert.That(IssueService.DescribeActions("outline").Select(x => x.id), Is.EquivalentTo(new[] { OutlineSetupAction.Resources, OutlineSetupAction.Feature }));
         }
     }
 }

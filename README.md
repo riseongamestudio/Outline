@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.7"}
+{"com.riseon.outline": "1.0.8"}
 ```
 <!-- /riseon:self-install -->
 
@@ -72,6 +72,8 @@ For `RendererOutline` and `GraphicOutline`, Advanced exposes `Backend = Separate
 Sticker capture preserves texture alpha for sprite/Spine artwork; meshes without textures contribute opaque coverage. Capture does not reproduce dissolve, GPU vertex deformation, input SpriteMask or arbitrary custom shader behavior. MaskInteraction applies only to output. UI output needs the same Canvas/mask context. C2 is a hidden child following Canvas hierarchy and draws outside the silhouette. Output does not receive raycasts or reserve layout space.
 
 ## 3D setup and behavior
+
+The Core AI CLI accepts `outline.resources.apply` with `{}` to install Outline shaders in URP Global Settings. For cameras using 3D groups, use `outline.renderer.addFeature` with `{"rendererPath":"Assets/Settings/UniversalRenderer.asset"}`. Use the exact path of a configured renderer. The action refuses Renderer2D, unsaved edits and unconfigured assets. Preview lists the affected asset. Applying an already configured setup leaves it unchanged.
 
 Add `OutlineFeature` to a Universal Renderer through Project Settings > RiseOn > Outline. The page checks shaders for families found in build scenes or prefabs. It checks OutlineFeature only when 3D usage exists and changes Renderer Data only through an explicit Fix action. It displays build-target MSAA/Graphics API settings and format support measured on the Editor GPU. Scanning covers Graphics/Quality settings and scene/prefab dependencies, not unknown future runtime cameras. Renderer2D supports Sticker/UI; the 3D path reports Unsupported there.
 
@@ -115,7 +117,7 @@ Replaced textures and captured materials share an enclosing rendering-context li
 
 Use Unity 6000.7. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
 
-See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.7/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
+See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.8/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
 
 ## Change log
 

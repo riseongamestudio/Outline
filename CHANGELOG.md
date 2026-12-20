@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.8] - 2026-12-20
+
+- Expose URP shader registration and per-renderer feature setup through typed Core CLI actions.
+
 ## [1.0.7] - 2026-12-19
 
 - Release the Unity 6000.7 outline package with Odin Inspector 4.1 under `ODIN_INSPECTOR_4_1`.
