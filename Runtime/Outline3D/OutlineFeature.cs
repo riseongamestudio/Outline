@@ -6,11 +6,7 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
-#if UNITY_6000_7_OR_NEWER
 using IdentityKey = UnityEngine.EntityId;
-#else
-using IdentityKey = System.Int32;
-#endif
 
 namespace RiseOn.Outline {
     // Installed at supported Editor/player startup, before a renderer can construct any feature.
@@ -74,11 +70,7 @@ namespace RiseOn.Outline {
 
     public class OutlineFeature : ScriptableRendererFeature {
         private static IdentityKey IdentityTieBreak(Outline3DBase value) {
-#if UNITY_6000_7_OR_NEWER
             return value.GetEntityId();
-#else
-            return value.GetInstanceID();
-#endif
         }
         internal static readonly ProfilingSampler maskTiming = new("RiseOn Outline3D Mask");
         internal static readonly ProfilingSampler compositeTiming = new("RiseOn Outline3D Composite");
@@ -118,12 +110,12 @@ namespace RiseOn.Outline {
             if (maskShader == null) maskShader = Shader.Find("Hidden/RiseOn/Outline/DepthMask");
             if (compositeShader == null) compositeShader = Shader.Find("Hidden/RiseOn/Outline/DepthComposite");
             if (maskShader == null || compositeShader == null) return;
-            mask = CoreCore.CreateEngineMaterial(maskShader); mask.SetInt("_OutlineCull",(int)CullMode.Back);
-            maskFront = CoreCore.CreateEngineMaterial(maskShader); maskFront.SetInt("_OutlineCull",(int)CullMode.Front);
-            maskOff = CoreCore.CreateEngineMaterial(maskShader); maskOff.SetInt("_OutlineCull",(int)CullMode.Off);
-            composite = CoreCore.CreateEngineMaterial(compositeShader);
+            mask = CoreUtils.CreateEngineMaterial(maskShader); mask.SetInt("_OutlineCull",(int)CullMode.Back);
+            maskFront = CoreUtils.CreateEngineMaterial(maskShader); maskFront.SetInt("_OutlineCull",(int)CullMode.Front);
+            maskOff = CoreUtils.CreateEngineMaterial(maskShader); maskOff.SetInt("_OutlineCull",(int)CullMode.Off);
+            composite = CoreUtils.CreateEngineMaterial(compositeShader);
             var jumpShader = Shader.Find("Hidden/RiseOn/Outline/DepthJfa");
-            if (jumpShader != null) jfa = CoreCore.CreateEngineMaterial(jumpShader);
+            if (jumpShader != null) jfa = CoreUtils.CreateEngineMaterial(jumpShader);
             pass = new OutlinePass(new[] {maskOff,maskFront,mask}, composite, jfa);
         }
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData) {

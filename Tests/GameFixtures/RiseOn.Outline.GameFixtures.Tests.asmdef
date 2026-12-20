@@ -9,10 +9,10 @@
     "RiseOn.Core"
   ],
   "defineConstraints": [
-  "OUTLINE_SUPPORT_TEST_SPINE",
-  "OUTLINE_SUPPORT_TEST_REFERENCE",
-  "ODIN_INSPECTOR_4_1"
-],
+    "OUTLINE_SUPPORT_TEST_SPINE",
+    "OUTLINE_SUPPORT_TEST_REFERENCE",
+    "ODIN_INSPECTOR_4_1"
+  ],
   "versionDefines": [
     {
       "name": "com.esotericsoftware.spine.spine-unity",

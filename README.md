@@ -1,6 +1,6 @@
 # RiseOn Outline
 
-Use `com.riseon.outline` for merged Sticker, uGUI and depth-aware 3D silhouettes. Outline has its own package identity and GUIDs and can be installed alongside Outline2D. It does not replace components or migrate game data automatically.
+Use `com.riseon.outline` for merged Sticker, uGUI and depth-aware 3D silhouettes. Outline owns its current package identity and GUIDs. Project references are updated by the integrating project during the breaking migration.
 
 ## Contents
 
@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.3"}
+{"com.riseon.outline": "1.0.7"}
 ```
 <!-- /riseon:self-install -->
 
@@ -105,21 +105,21 @@ Replaced textures and captured materials share an enclosing rendering-context li
 
 | Package | Version | Source and purpose |
 | --- | --- | --- |
-| Odin Inspector | — | Install a licensed copy from Unity Asset Store; provides the Inspector and `ODIN_INSPECTOR_4_1` assembly gate. |
-| `com.riseon.core` | 6.1.0 | RiseOn registry; DirectionExt, Inspector and SettingsIssue. |
+| Odin Inspector 4 | — | Install a licensed copy from Unity Asset Store; provides the Inspector and `ODIN_INSPECTOR_4_1` assembly gate. |
+| `com.riseon.core` | 8.0.0 | RiseOn registry; DirectionExt, Inspector and SettingsIssue. |
 | `com.unity.burst` | 1.8.29 | Unity registry; EDT/blur jobs. |
 | `com.unity.mathematics` | 1.3.3 | Unity registry; field mathematics. |
 | `com.unity.render-pipelines.universal` | 17.3.0 | Unity registry; URP shaders and Render Graph. |
 | `com.unity.ugui` | 2.0.0 | Unity registry; Graphic/Canvas. |
 | `com.unity.modules.ui` | 1.0.0 | Unity registry; CanvasRenderer. |
 
-Use Unity 6000.3. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
+Use Unity 6000.7. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
 
-See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.3/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
+See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.7/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
 
 ## Change log
 
-See [CHANGELOG](CHANGELOG.md). Outline does not provide compatibility shims or automatic migration of retired 2D data. Game integration is a separate step.
+See [CHANGELOG](CHANGELOG.md). Outline expects project references to be updated to the current Outline package during the breaking migration.
 
 ## License
 
