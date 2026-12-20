@@ -9,10 +9,14 @@ using UnityEditor;
 namespace RiseOn.Outline.Editor {
     [InitializeOnLoad]
     internal static class OutlineIssueProviderRegistration {
-        static OutlineIssueProviderRegistration() { ProviderRegistry.Register(new OutlineIssueProvider()); }
+        static OutlineIssueProviderRegistration() {
+            ProviderRegistry.Register(new OutlineIssueProvider());
+            ProviderRegistry.Register<EmptyActionInput>(new OutlineSetupAction(OutlineSetupAction.Resources));
+            ProviderRegistry.Register<OutlineRendererInput>(new OutlineSetupAction(OutlineSetupAction.Feature));
+        }
     }
 
-    /// <summary>Projects existing setup diagnostics only. No AI actions or UI callbacks are exported.</summary>
+    /// <summary>Projects setup diagnostics without exporting UI callbacks.</summary>
     internal sealed class OutlineIssueProvider : IIssueProvider {
         public string Id => "outline";
         public string DisplayName => "RiseOn Outline";
