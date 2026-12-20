@@ -11,9 +11,9 @@
   "precompiledReferences": [],
   "autoReferenced": true,
   "defineConstraints": [
-  "DOTWEEN",
-  "ODIN_INSPECTOR_4_1"
-],
+    "DOTWEEN",
+    "ODIN_INSPECTOR_4_1"
+  ],
   "versionDefines": [],
   "noEngineReferences": false
 }
