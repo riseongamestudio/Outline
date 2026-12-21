@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.11] - 2026-12-21
+
+- Bind live scene depth per draw, reuse Render Graph property blocks and discard previous attachment contents only on fully cleared passes.
+- Expose the latest completed 3D render as numeric diagnostics, including mask generation, revisions and pass counts. Format the status message only when requested.
+
 ## [1.0.10] - 2026-12-21
 
 - Combine seed creation with the first jump for wide Visible outlines. Preserve seed ordering and work bounds while removing one full intermediate field.

@@ -48,7 +48,14 @@ namespace RiseOn.Outline {
         public Camera Camera { get => targetCamera; set => targetCamera = value; }
         public int Priority { get => priority; set => priority = value; }
         [ShowInInspector, ReadOnly] public OutlineStatus Status { get; private set; } = OutlineStatus.Pending;
-        [ShowInInspector, ReadOnly] public string Reason { get; private set; } = "Waiting for a camera render.";
+        private string reason = "Waiting for a camera render.";
+        private OutlineFeature.RenderDiagnostics lastRender;
+        [ShowInInspector, ReadOnly] public string Reason => reason ??= lastRender.ToString();
+        /// <summary>Returns the last completed render while Ready. Check Frame when correlating a capture with the player loop.</summary>
+        public bool TryGetRenderDiagnostics(out OutlineFeature.RenderDiagnostics diagnostics) {
+            diagnostics = Status == OutlineStatus.Ready ? lastRender : default;
+            return Status == OutlineStatus.Ready;
+        }
         [ShowInInspector, ReadOnly, HideInEditorMode, LabelText("Effective")] public IReadOnlyList<Renderer> EffectiveTargets => members.Effective;
         public virtual void Invalidate() { if (disposed) return; CollectTargets(); members.Scan(DefaultTargets); ++Revision; }
         private protected virtual void CollectTargets() { }
@@ -126,8 +133,12 @@ namespace RiseOn.Outline {
             }
             return true;
         }
+        internal void ReportReady(OutlineFeature.RenderDiagnostics diagnostics) {
+            heartbeat = Time.frameCount; Status = OutlineStatus.Ready;
+            lastRender = diagnostics; reason = null;
+        }
         internal void Report(OutlineStatus status, string reason) {
-            heartbeat = Time.frameCount; Status = status; Reason = reason;
+            heartbeat = Time.frameCount; Status = status; this.reason = reason;
             if (status is OutlineStatus.MissingSetup or OutlineStatus.Unsupported && reported.Add(reason))
                 Debug.LogWarning("Outline: " + reason, this);
         }

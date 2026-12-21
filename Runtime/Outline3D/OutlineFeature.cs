@@ -78,18 +78,39 @@ namespace RiseOn.Outline {
         internal static readonly ProfilingSampler jumpTiming = new("RiseOn Outline3D Jump");
         internal static readonly ProfilingSampler resolveTiming = new("RiseOn Outline3D Coverage Resolve");
         internal static event Action<Outline3DBase, RenderDiagnostics> Rendered;
-        internal readonly struct RenderDiagnostics {
-            internal readonly bool MaskRebuilt, FieldRebuilt, Wide, UsesSceneDepth, TargetBackbuffer, OutputFlipped, CoverageBound;
-            internal readonly int Width, Height, SeedPasses, JumpPasses;
-            internal readonly float Radius;
-            internal readonly Rect Output, Work;
-            internal long SeedPixels => (long)Work.width * (long)Work.height * (SeedPasses + JumpPasses);
-            internal RenderDiagnostics(bool maskRebuilt, bool fieldRebuilt, bool wide, bool usesSceneDepth, int width, int height, int seedPasses, int jumpPasses, float radius, Rect output, Rect work, bool targetBackbuffer, bool outputFlipped, bool coverageBound = false) {
-                CoverageBound = coverageBound;
+        /// <summary>Completed render work for one group and camera, without allocating a status string.</summary>
+        public readonly struct RenderDiagnostics {
+            public readonly bool MaskRebuilt, FieldRebuilt, Wide, UsesSceneDepth, TargetBackbuffer, OutputFlipped, CoverageBound, Separable;
+            public readonly int Width, Height, MaskPasses, SeedPasses, JumpPasses, Frame, Msaa;
+            public readonly EntityId CameraId;
+            public readonly uint GroupRevision;
+            public readonly ulong ExplicitRevision, SourceRevision, MaskGeneration;
+            public readonly float Radius;
+            public readonly Rect Output, Work;
+            public readonly GraphicsFormat MaskFormat, DepthFormat, FieldFormat;
+            private readonly bool tracked;
+            public long SeedPixels => (long)Work.width * (long)Work.height * (SeedPasses + JumpPasses);
+            public bool FieldHit => !FieldRebuilt && FieldFormat != GraphicsFormat.None && (!UsesSceneDepth || Wide || CoverageBound);
+            internal RenderDiagnostics(EntityId cameraId, uint groupRevision, ulong explicitRevision, ulong sourceRevision, ulong maskGeneration,
+                int maskPasses, bool fieldRebuilt, bool wide, bool usesSceneDepth, int width, int height,
+                int seedPasses, int jumpPasses, float radius, Rect output, Rect work, bool targetBackbuffer, bool outputFlipped,
+                bool coverageBound, bool separable, int msaa, GraphicsFormat maskFormat, GraphicsFormat depthFormat, GraphicsFormat fieldFormat) {
+                CoverageBound = coverageBound; Separable = separable; Frame = Time.frameCount; Msaa = msaa;
+                MaskFormat = maskFormat; DepthFormat = depthFormat; FieldFormat = fieldFormat;
+                tracked = OutlineRenderingLifetime.IsTrusted;
                 TargetBackbuffer = targetBackbuffer; OutputFlipped = outputFlipped;
-                MaskRebuilt = maskRebuilt; FieldRebuilt = fieldRebuilt; Wide = wide; UsesSceneDepth = usesSceneDepth; Width = width; Height = height;
+                CameraId = cameraId; GroupRevision = groupRevision; ExplicitRevision = explicitRevision; SourceRevision = sourceRevision;
+                MaskGeneration = maskGeneration; MaskPasses = maskPasses; MaskRebuilt = maskPasses != 0;
+                FieldRebuilt = fieldRebuilt; Wide = wide; UsesSceneDepth = usesSceneDepth; Width = width; Height = height;
                 SeedPasses = seedPasses; JumpPasses = jumpPasses; Radius = radius; Output = output; Work = work;
             }
+            public override string ToString() =>
+                "Single-sample " + MaskFormat + "; " + (!UsesSceneDepth ? "depth-free" : "sampled target depth " + DepthFormat + "; live scene depth") +
+                "; MSAA " + Msaa + "; render " + Width + "x" + Height + "; radius " + Radius + (Separable ? "; exact rows" : Wide ? "; JFA" : "; disk") +
+                "; mask " + (MaskRebuilt ? "rebuilt" : "hit") + "; field " + (FieldRebuilt ? "rebuilt" : FieldHit ? "hit" : "direct") +
+                "; seed passes " + SeedPasses + "; jump passes " + JumpPasses + "; work pixels " + (long)(Work.width * Work.height) +
+                "; processed seed pixels " + SeedPixels + "; output pixels " + (long)(Output.width * Output.height) + "; field format " + FieldFormat +
+                "; backbuffer " + TargetBackbuffer + "; output UV flipped " + OutputFlipped + "; lifetime " + (tracked ? "tracked" : "quarantined");
         }
         [SerializeField] protected RenderPassEvent injectionPoint = RenderPassEvent.AfterRenderingTransparents;
         [SerializeField] protected bool debugSceneView;
@@ -164,8 +185,8 @@ namespace RiseOn.Outline {
             }
             private sealed class MaskKey {
                 private readonly Matrix4x4 viewProjection;
-                private readonly uint groupRevision;
-                private readonly ulong sourceRevision, explicitRevision;
+                internal readonly uint groupRevision;
+                internal readonly ulong sourceRevision, explicitRevision;
                 private readonly OutlineCacheMode mode;
                 private readonly List<Outline3DElement> elements;
                 internal MaskKey(Matrix4x4 viewProjection, Outline3DBase owner, ulong sourceRevision, List<Outline3DElement> elements) {
@@ -246,6 +267,12 @@ namespace RiseOn.Outline {
             private static readonly int seedSourceId = Shader.PropertyToID("_OutlineSeedSource");
             private static readonly int seedsId = Shader.PropertyToID("_OutlineSeeds");
             private static readonly int seedSizeId = Shader.PropertyToID("_OutlineSeedSize");
+            private static readonly int seedWorkId = Shader.PropertyToID("_OutlineSeedWork");
+            private static readonly int mvpId = Shader.PropertyToID("_OutlineMVP");
+            private static readonly int packedId = Shader.PropertyToID("_OutlineDepthPacked");
+            private static readonly int boundId = Shader.PropertyToID("_OutlineCoverageBound");
+            private static readonly int flipId = Shader.PropertyToID("_OutlineUvFlip");
+            private static readonly int radiusId = Shader.PropertyToID("_OutlineRadius");
             private static readonly int jumpId = Shader.PropertyToID("_OutlineJump");
             private static readonly int maskId = Shader.PropertyToID("_OutlineMask");
             private static readonly int coverageId = Shader.PropertyToID("_OutlineCoverage");
@@ -263,13 +290,14 @@ namespace RiseOn.Outline {
                 internal MaskKey maskKey;
                 internal FieldKey fieldKey;
                 internal ulong generation;
-                internal bool maskExecuted, fieldExecuted, wide, separable, always, backbuffer, outputFlipped, coverageBound;
+                internal EntityId cameraId;
+                internal int maskPasses;
+                internal bool fieldExecuted, wide, separable, always, backbuffer, outputFlipped, coverageBound;
                 internal int width, height, msaa, seedPasses, jumpPasses;
                 internal float radius;
                 internal Rect output, work;
                 internal GraphicsFormat maskFormat, depthFormat, fieldFormat;
                 internal void MaskComplete() {
-                    maskExecuted = true;
                     if (storage == null) return;
                     storage.maskKey = maskKey; storage.generation = generation; storage.maskValid = true;
                 }
@@ -280,8 +308,10 @@ namespace RiseOn.Outline {
                 }
                 internal void Complete() {
                     if (owner == null || !owner.isActiveAndEnabled) return;
-                    var stats = new RenderDiagnostics(maskExecuted, fieldExecuted, wide, !always, width, height, seedPasses, jumpPasses, radius, output, work, backbuffer, outputFlipped, coverageBound);
-                    owner.Report(OutlineStatus.Ready, "Single-sample " + maskFormat + "; " + (always ? "depth-free" : "sampled target depth " + depthFormat + "; live scene depth") + "; MSAA " + msaa + "; render " + width + "x" + height + "; radius " + radius + (separable ? "; exact rows" : wide ? "; JFA" : "; disk") + "; mask " + (maskExecuted ? "rebuilt" : "hit") + "; field " + (fieldExecuted ? "rebuilt" : fieldFormat != GraphicsFormat.None && (always || wide || coverageBound) ? "hit" : "direct") + "; seed passes " + seedPasses + "; jump passes " + jumpPasses + "; work pixels " + (long)(work.width * work.height) + "; processed seed pixels " + stats.SeedPixels + "; output pixels " + (long)(output.width * output.height) + "; field format " + fieldFormat + "; backbuffer " + backbuffer + "; output UV flipped " + outputFlipped + "; lifetime " + (OutlineRenderingLifetime.IsTrusted ? "tracked" : "quarantined"));
+                    var stats = new RenderDiagnostics(cameraId, maskKey.groupRevision, maskKey.explicitRevision, maskKey.sourceRevision, generation,
+                        maskPasses, fieldExecuted, wide, !always, width, height, seedPasses, jumpPasses,
+                        radius, output, work, backbuffer, outputFlipped, coverageBound, separable, msaa, maskFormat, depthFormat, fieldFormat);
+                    owner.ReportReady(stats);
                     NotifyRendered(owner, stats);
                 }
             }
@@ -354,7 +384,7 @@ namespace RiseOn.Outline {
                     if (output.width <= 0 || output.height <= 0) { group.Report(OutlineStatus.NotVisible, "The conservative output region is empty."); continue; }
                     var work = OutlineRoi.Expand(output, separable ? 6 : wide ? OutlineRoi.JumpHalo(radius, width, height) : Mathf.CeilToInt(radius + .5f), width, height);
                     var layout = new Layout(width, height, descriptor.msaaSamples, format, sampledDepthFormat, depthFormat, fieldFormat, descriptor.graphicsFormat);
-                    var record = new Record { owner = group, maskKey = new MaskKey(viewProjection, group, revision, elements), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = format, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
+                    var record = new Record { owner = group, cameraId = camera.GetEntityId(), maskKey = new MaskKey(viewProjection, group, revision, elements), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = format, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
                     var redraw = true; var rebuild = fieldFormat != GraphicsFormat.None;
                     if (cached) {
                         var key = (camera, group);
@@ -393,22 +423,25 @@ namespace RiseOn.Outline {
                         var depthOnly = split && index == 1;
                         using var builder = graph.AddRasterRenderPass<MaskData>(coverageOnly ? "Outline3D Coverage Mask" : "Outline3D Depth Mask", out var data, maskTiming);
                         data.elements = elements; data.materials = masks; data.packedDepth = packedDepth; data.always = coverageOnly; data.depthOnly = depthOnly; data.complete = !split || depthOnly; data.viewProjection = viewProjection; data.record = record;
-                        builder.SetRenderAttachment(depthOnly ? targetDepth : targetMask, 0, AccessFlags.Write);
+                        // Every mask attachment is cleared before drawing any geometry.
+                        // Previous contents need not be loaded, including on a cache miss.
+                        builder.SetRenderAttachment(depthOnly ? targetDepth : targetMask, 0, AccessFlags.WriteAll);
                         if (!coverageOnly) {
-                            if (!depthOnly) builder.SetRenderAttachment(targetDepth, 1, AccessFlags.Write);
-                            builder.SetRenderAttachmentDepth(graph.CreateTexture(new TextureDesc(width, height) { format = depthFormat, msaaSamples = MSAASamples.None, clearBuffer = true, filterMode = FilterMode.Point, name = "Outline3D target depth" }), AccessFlags.Write);
+                            if (!depthOnly) builder.SetRenderAttachment(targetDepth, 1, AccessFlags.WriteAll);
+                            builder.SetRenderAttachmentDepth(graph.CreateTexture(new TextureDesc(width, height) { format = depthFormat, msaaSamples = MSAASamples.None, clearBuffer = true, filterMode = FilterMode.Point, name = "Outline3D target depth" }), AccessFlags.WriteAll);
                         }
                         builder.AllowPassCulling(false);
                         builder.SetRenderFunc(static (MaskData draw, RasterGraphContext context) => {
                             context.cmd.ClearRenderTarget(draw.always ? RTClearFlags.Color : RTClearFlags.All, Color.clear, 1, 0);
-                            var properties = new MaterialPropertyBlock();
+                            var properties = context.renderGraphPool.GetTempMaterialPropertyBlock();
                             foreach (var element in draw.elements) {
                                 if (element.Mesh == null) continue;
-                                properties.Clear(); properties.SetMatrix("_OutlineMVP", draw.viewProjection * element.Matrix);
+                                properties.Clear(); properties.SetMatrix(mvpId, draw.viewProjection * element.Matrix);
                                 properties.SetTexture(textureId, element.AlphaTexture != null ? element.AlphaTexture : Texture2D.whiteTexture);
                                 properties.SetVector(clipId, new Vector4(element.AlphaTexture != null ? 1 : 0, element.Cutoff, element.Alpha, draw.packedDepth ? 1 : 0)); properties.SetVector(stId, element.TextureTransform);
                                 context.cmd.DrawMesh(element.Mesh, element.Matrix, draw.materials[Mathf.Clamp((int)element.Cull, 0, 2)], element.SubmeshIndex, draw.always ? 1 : draw.depthOnly ? 2 : 0, properties);
                             }
+                            ++draw.record.maskPasses;
                             if (draw.complete) draw.record.MaskComplete();
                         });
                     }
@@ -442,7 +475,14 @@ namespace RiseOn.Outline {
                     if (always) {
                         if (field.IsValid()) RecordComposite(graph, default, default, default, default, field, resources.activeColorTexture, record, group.Color, false, 2, "Outline3D Cached Coverage Composite", compositeTiming);
                         else RecordComposite(graph, targetMask, default, default, seeds, default, resources.activeColorTexture, record, group.Color, false, 3, "Outline3D Direct Coverage Composite", compositeTiming);
-                    } else RecordComposite(graph, targetMask, targetDepth, resources.cameraDepthTexture, seeds, record.coverageBound ? field : default, resources.activeColorTexture, record, group.Color, packedDepth, wide && composite.passCount >= 6 ? 5 : 0, wide ? "Outline3D JFA Depth Composite" : "Outline3D Disk Depth Composite", compositeTiming);
+                    } else {
+                        // The dedicated wide shader reads coverage from the seed itself.
+                        // Do not import a redundant mask dependency into the composite.
+                        var useSeeds = wide && composite.passCount >= 6;
+                        RecordComposite(graph, useSeeds ? default : targetMask, targetDepth, resources.cameraDepthTexture, seeds,
+                            record.coverageBound ? field : default, resources.activeColorTexture, record, group.Color, packedDepth,
+                            useSeeds ? 5 : 0, wide ? "Outline3D JFA Depth Composite" : "Outline3D Disk Depth Composite", compositeTiming);
+                    }
                 }
             }
             private static TextureDesc Description(int width, int height, GraphicsFormat format, string name) => new(width, height) { colorFormat = format, depthBufferBits = DepthBits.None, msaaSamples = MSAASamples.None, filterMode = FilterMode.Point, name = name };
@@ -451,13 +491,13 @@ namespace RiseOn.Outline {
                 data.source = source; data.material = jfa; data.record = record; data.final = vertical;
                 data.size = new Vector4(record.width, record.height, 1f / record.width, 1f / record.height);
                 data.work = vertical ? record.output : record.work;
-                builder.UseTexture(source, AccessFlags.Read); builder.SetRenderAttachment(destination, 0, AccessFlags.Write); builder.AllowPassCulling(false);
+                builder.UseTexture(source, AccessFlags.Read); builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll); builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (SeedData draw, RasterGraphContext context) => {
                     // The six-row halo covers every column read. Clear the final field outside
                     // the ROI as well, so changes in projection cannot expose old coverage.
                     context.cmd.ClearRenderTarget(RTClearFlags.Color, draw.final ? Color.clear : Color.white, 1, 0);
-                    var properties = new MaterialPropertyBlock();
-                    properties.SetVector(seedSizeId, draw.size); properties.SetFloat("_OutlineRadius", draw.record.radius);
+                    var properties = context.renderGraphPool.GetTempMaterialPropertyBlock();
+                    properties.SetVector(seedSizeId, draw.size); properties.SetFloat(radiusId, draw.record.radius);
                     properties.SetTexture(seedSourceId, (Texture)draw.source);
                     context.cmd.EnableScissorRect(draw.work);
                     context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.final ? 3 : 2, MeshTopology.Triangles, 3, 1, properties);
@@ -468,12 +508,12 @@ namespace RiseOn.Outline {
             private void RecordSeed(RenderGraph graph, TextureHandle source, TextureHandle destination, Record record, int jump, int shaderPass, bool final) {
                 using var builder = graph.AddRasterRenderPass<SeedData>(shaderPass == 0 ? "Outline3D Seed" : "Outline3D Jump", out var data, shaderPass == 0 ? seedTiming : jumpTiming);
                 data.source = source; data.material = jfa; data.size = new Vector4(record.width, record.height, 1f / record.width, 1f / record.height); data.step = jump; data.pass = shaderPass; data.work = record.work; data.record = record; data.final = final;
-                builder.UseTexture(source, AccessFlags.Read); builder.SetRenderAttachment(destination, 0, AccessFlags.Write); builder.AllowPassCulling(false);
+                builder.UseTexture(source, AccessFlags.Read); builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll); builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (SeedData draw, RasterGraphContext context) => {
                     // Every sampled texel outside the written work region is an explicit invalid seed.
                     context.cmd.ClearRenderTarget(RTClearFlags.Color, new Color(-1, -1, 0, 0), 1, 0);
-                    var properties = new MaterialPropertyBlock(); properties.SetVector(seedSizeId, draw.size); properties.SetFloat(jumpId, draw.step);
-                    properties.SetVector("_OutlineSeedWork", new Vector4(draw.work.xMin, draw.work.yMin, draw.work.xMax, draw.work.yMax));
+                    var properties = context.renderGraphPool.GetTempMaterialPropertyBlock(); properties.SetVector(seedSizeId, draw.size); properties.SetFloat(jumpId, draw.step);
+                    properties.SetVector(seedWorkId, new Vector4(draw.work.xMin, draw.work.yMin, draw.work.xMax, draw.work.yMax));
                     // Resolve the private graph texture only while this raster callback owns its read dependency.
                     properties.SetTexture(seedSourceId, (Texture)draw.source);
                     context.cmd.EnableScissorRect(draw.work); context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.pass, MeshTopology.Triangles, 3, 1, properties); context.cmd.DisableScissorRect();
@@ -490,24 +530,23 @@ namespace RiseOn.Outline {
                 if (sceneDepth.IsValid()) builder.UseTexture(sceneDepth, AccessFlags.Read);
                 if (seeds.IsValid()) builder.UseTexture(seeds, AccessFlags.Read);
                 if (coverage.IsValid()) builder.UseTexture(coverage, AccessFlags.Read);
-                builder.SetRenderAttachment(destination, 0, shaderPass == 1 || shaderPass == 4 ? AccessFlags.Write : AccessFlags.ReadWrite);
-                if (sceneDepth.IsValid()) builder.AllowGlobalStateModification(true);
+                builder.SetRenderAttachment(destination, 0, shaderPass == 1 || shaderPass == 4 ? AccessFlags.WriteAll : AccessFlags.ReadWrite);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (CompositeData draw, RasterGraphContext context) => {
-                    if (draw.sceneDepth.IsValid()) context.cmd.SetGlobalTexture(sceneDepthId, draw.sceneDepth);
                     if (draw.shaderPass == 1 || draw.shaderPass == 4) context.cmd.ClearRenderTarget(RTClearFlags.Color, Color.clear, 1, 0);
-                    var properties = new MaterialPropertyBlock(); properties.SetVector(sizeId, draw.size); properties.SetVector(styleId, draw.style); properties.SetColor(colorId, draw.color); properties.SetFloat("_OutlineDepthPacked", draw.packedDepth ? 1 : 0);
-                    properties.SetFloat("_OutlineCoverageBound", draw.shaderPass == 0 && draw.coverage.IsValid() ? 1 : 0);
-                    // Keep URP's scene depth on its graph binding. The other inputs are private single-sample color textures.
+                    var properties = context.renderGraphPool.GetTempMaterialPropertyBlock(); properties.SetVector(sizeId, draw.size); properties.SetVector(styleId, draw.style); properties.SetColor(colorId, draw.color); properties.SetFloat(packedId, draw.packedDepth ? 1 : 0);
+                    properties.SetFloat(boundId, draw.shaderPass == 0 && draw.coverage.IsValid() ? 1 : 0);
+                    // Bind the declared graph read locally to avoid a global-state barrier per group.
+                    if (draw.sceneDepth.IsValid()) properties.SetTexture(sceneDepthId, (Texture)draw.sceneDepth);
                     if (draw.mask.IsValid()) properties.SetTexture(maskId, (Texture)draw.mask);
                     if (draw.targetDepth.IsValid()) properties.SetTexture(targetDepthId, (Texture)draw.targetDepth);
                     if (draw.seeds.IsValid()) properties.SetTexture(seedsId, (Texture)draw.seeds);
                     if (draw.coverage.IsValid()) properties.SetTexture(coverageId, (Texture)draw.coverage);
                     // A depth-free camera may render directly to the backbuffer. Compare public graph origins,
                     // rather than assuming all outputs have the offscreen mask's orientation.
-                    var source = draw.coverage.IsValid() ? draw.coverage : draw.mask;
+                    var source = draw.coverage.IsValid() ? draw.coverage : draw.mask.IsValid() ? draw.mask : draw.seeds;
                     var flip = context.GetTextureUVOrigin(source) != context.GetTextureUVOrigin(draw.destination);
-                    properties.SetFloat("_OutlineUvFlip", flip ? 1 : 0);
+                    properties.SetFloat(flipId, flip ? 1 : 0);
                     if (draw.shaderPass != 1 && draw.shaderPass != 4) draw.record.outputFlipped = flip;
                     // Viewport-pixel scissors do not change with texture sampling origins.
                     context.cmd.EnableScissorRect(draw.roi); context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.shaderPass, MeshTopology.Triangles, 3, 1, properties); context.cmd.DisableScissorRect();

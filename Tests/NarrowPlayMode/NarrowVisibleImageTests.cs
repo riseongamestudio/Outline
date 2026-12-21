@@ -71,6 +71,13 @@ namespace RiseOn.Outline.RenderTests {
                 if (!frames[frames.Count - 1].CoverageBound) Assert.Ignore("The exact coverage-bound cache requires R8 occupancy support.");
                 Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt));
                 Assert.IsFalse(frames[frames.Count - 1].FieldRebuilt);
+                Assert.IsTrue(group.TryGetRenderDiagnostics(out var sample));
+                Assert.AreEqual(frames[frames.Count - 1].Frame, sample.Frame);
+                Assert.IsTrue(sample.FieldHit && sample.UsesSceneDepth && !sample.MaskRebuilt);
+                Assert.AreEqual(3.36f, sample.Radius, .0001f);
+                Assert.AreEqual(sample.ToString(), group.Reason);
+                StringAssert.Contains("mask hit; field hit", group.Reason);
+                Assert.AreSame(group.Reason, group.Reason);
                 var initial = Read("narrow-bound-initial");
                 frames.Clear(); blocker.transform.position = new Vector3(1.1f, 0, -1);
                 yield return null; yield return null;
@@ -102,6 +109,9 @@ namespace RiseOn.Outline.RenderTests {
                 Assert.IsTrue(frames.Exists(frame => frame.MaskRebuilt)); Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt), "Moved target invalidates the derived field.");
                 frames.Clear();
                 for (var step = 0; step < 3; ++step) { targets[0].transform.position += new Vector3(.03f, 0, 0); yield return null; }
+                Assert.IsTrue(group.TryGetRenderDiagnostics(out var moving));
+                Assert.IsTrue(moving.MaskRebuilt && !moving.FieldHit && !moving.FieldRebuilt);
+                StringAssert.Contains("mask rebuilt; field direct", group.Reason);
                 Assert.IsFalse(frames.Exists(frame => frame.FieldRebuilt || frame.CoverageBound), "Continuously moving silhouettes must use direct disk without an additional resolve.");
                 yield return null; yield return null;
                 var other = Go("Independent bound camera").AddComponent<Camera>(); other.CopyFrom(camera);
@@ -131,6 +141,96 @@ namespace RiseOn.Outline.RenderTests {
                 group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false; yield return null; yield return null;
                 Equal(portrait, Read("narrow-reference-1080x2400"), "narrow-bound-portrait-reference");
             } finally { OutlineFeature.Rendered -= receive; }
+        }
+        [UnityTest] public IEnumerator PortraitWideDiagnosticsFollowRecordedRevisionsAndMaskReuse() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            camera.targetTexture = null; output.Release(); output.width = 1080; output.height = 2400; output.Create(); camera.targetTexture = output;
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            var renderer = target.GetComponent<Renderer>();
+            renderer.sharedMaterial = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = Color.blue });
+            var group = Go("Portrait revision probe").AddComponent<Outline3DGroup>();
+            group.Camera = camera; group.WidthUnit = OutlineWidthUnit.ReferenceHeight;
+            group.ReferenceHeight = 1080; group.Width = .0018f * group.ReferenceHeight;
+            group.ConservativeRoi = true; group.CacheMode = OutlineCacheMode.ExplicitRevision;
+            group.ExplicitRevision = 1UL << 45; group.SetTargets(new[] { renderer });
+            Assert.IsFalse(group.TryGetRenderDiagnostics(out _));
+            yield return null; yield return null; yield return null;
+            Assert.IsTrue(group.TryGetRenderDiagnostics(out var hit), group.Reason);
+            Assert.AreEqual(camera.GetEntityId(), hit.CameraId);
+            Assert.AreEqual(4.32f, hit.Radius, .0001f);
+            Assert.AreEqual(group.ExplicitRevision, hit.ExplicitRevision);
+            Assert.AreNotEqual(0UL, hit.MaskGeneration);
+            Assert.AreEqual(0, hit.MaskPasses);
+            Assert.IsTrue(hit.Wide && hit.FieldHit && hit.UsesSceneDepth);
+            Assert.AreEqual(0L, hit.SeedPixels);
+            ++group.ExplicitRevision;
+            Assert.IsTrue(group.TryGetRenderDiagnostics(out var before));
+            Assert.AreEqual(hit.ExplicitRevision, before.ExplicitRevision, "A new request must not rewrite the last completed render.");
+            yield return null;
+            Assert.IsTrue(group.TryGetRenderDiagnostics(out var rebuilt));
+            Assert.Greater(rebuilt.Frame, hit.Frame);
+            Assert.AreEqual(group.ExplicitRevision, rebuilt.ExplicitRevision);
+            Assert.AreEqual(hit.GroupRevision, rebuilt.GroupRevision);
+            Assert.AreEqual(hit.SourceRevision, rebuilt.SourceRevision);
+            Assert.AreNotEqual(hit.MaskGeneration, rebuilt.MaskGeneration);
+            Assert.IsTrue(rebuilt.MaskRebuilt && rebuilt.FieldRebuilt && !rebuilt.FieldHit);
+            Assert.AreEqual(SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3 ? 2 : 1, rebuilt.MaskPasses);
+            Assert.AreEqual(5, rebuilt.SeedPasses + rebuilt.JumpPasses);
+            Assert.Greater(rebuilt.SeedPixels, 0L);
+            yield return null;
+            Assert.IsTrue(group.TryGetRenderDiagnostics(out var reused));
+            Assert.AreEqual(rebuilt.MaskGeneration, reused.MaskGeneration);
+            Assert.IsTrue(reused.FieldHit && !reused.MaskRebuilt);
+            target.transform.position += new Vector3(.18f, 0, 0);
+            yield return null;
+            Assert.IsTrue(group.TryGetRenderDiagnostics(out var moved));
+            Assert.AreEqual(reused.ExplicitRevision, moved.ExplicitRevision);
+            Assert.AreNotEqual(reused.MaskGeneration, moved.MaskGeneration);
+            var changed = Read("portrait-wide-moved");
+            group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false;
+            yield return null; yield return null;
+            Assert.IsTrue(group.TryGetRenderDiagnostics(out var direct));
+            Assert.AreEqual(0UL, direct.MaskGeneration);
+            Assert.IsTrue(direct.MaskRebuilt && !direct.FieldHit);
+            Equal(changed, Read("portrait-wide-reference"), "portrait-wide-moved");
+        }
+        [UnityTest] public IEnumerator VisibleDepthBindingStaysLocalAcrossCacheHitsAndModeChanges() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            var blocker = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            target.transform.localScale = new Vector3(1.4f, 1.6f, .5f);
+            blocker.transform.localScale = new Vector3(1f, 2.5f, .2f);
+            blocker.transform.position = new Vector3(.7f, .1f, -2);
+            var renderer = target.GetComponent<Renderer>();
+            renderer.sharedMaterial = blocker.GetComponent<Renderer>().sharedMaterial =
+                Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = new Color(.15f, .3f, .45f, 1) });
+            var group = Go("Depth binding").AddComponent<Outline3DGroup>();
+            group.Camera = camera; group.Width = 4.32f; group.Color = Color.white;
+            group.ConservativeRoi = true; group.CacheMode = OutlineCacheMode.ExplicitRevision;
+            group.SetTargets(new[] { renderer });
+            camera.GetUniversalAdditionalCameraData().requiresDepthTexture = false;
+            var property = Shader.PropertyToID("_OutlineSceneDepth");
+            var previous = Shader.GetGlobalTexture(property);
+            try {
+                Shader.SetGlobalTexture(property, Texture2D.blackTexture);
+                foreach (var visible in new[] { true, false, true }) {
+                    group.Visibility = visible ? OutlineVisibility.Visible : OutlineVisibility.AlwaysVisible;
+                    yield return null; yield return null; yield return null;
+                    Assert.IsTrue(group.TryGetRenderDiagnostics(out var stats), group.Reason);
+                    Assert.AreEqual(visible, stats.UsesSceneDepth);
+                    Assert.IsFalse(stats.MaskRebuilt);
+                    if (stats.Wide && visible) Assert.IsTrue(stats.FieldHit);
+                    Assert.AreSame(Texture2D.blackTexture, Shader.GetGlobalTexture(property));
+                    var mode = visible ? "visible" : "always";
+                    var cached = Read("local-depth-" + mode);
+                    group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false;
+                    yield return null; yield return null;
+                    Equal(cached, Read("reference-depth-" + mode), "local-depth-" + mode);
+                    group.CacheMode = OutlineCacheMode.ExplicitRevision; group.ConservativeRoi = true;
+                }
+                group.enabled = false;
+                Assert.IsFalse(group.TryGetRenderDiagnostics(out _));
+            } finally { Shader.SetGlobalTexture(property, previous); }
         }
         private OutlineFeature ActiveOutlineFeature() {
             var renderer = camera.GetUniversalAdditionalCameraData().scriptableRenderer;

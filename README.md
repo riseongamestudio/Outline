@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.10"}
+{"com.riseon.outline": "1.0.11"}
 ```
 <!-- /riseon:self-install -->
 
@@ -101,6 +101,20 @@ With caching enabled, AlwaysVisible can retain tint-independent coverage in R32 
 
 Replaced textures and captured materials share an enclosing rendering-context lifetime. A generation still used by an admitted or recorded graph is retired instead of destroyed immediately; the shared tracker keeps the admitted context history when a pass is created after that context begins. Recursive public SRP render requests are unsupported and are not a validated rendering path. Early supported Editor/player hooks install the shared tracker. If initialization first occurs too late, or context ordering becomes untrusted, new work reports Unsupported. Already used resources can remain quarantined until a genuine reload/teardown rather than being released at a guessed boundary. This conservative abnormal-path limitation is not a zero-leak guarantee. Resource formats, pass/work counters, output and memory/performance must be measured on the actual workload; this contract promises no fixed frame rate.
 
+### Recording 3D outline work
+
+Read `Outline3DBase.TryGetRenderDiagnostics` from `RenderPipelineManager.endCameraRendering`. The group holds one completed sample while Ready. It keeps no history. In a multi-camera capture, check both identifiers before storing a sample in a fixed-size buffer.
+
+```csharp
+if (group.TryGetRenderDiagnostics(out var sample) &&
+    sample.Frame == Time.frameCount && sample.CameraId.Equals(camera.GetEntityId())) {
+    samples[next] = sample; // Preallocated OutlineFeature.RenderDiagnostics[] with at least one slot.
+    next = (next + 1) % samples.Length;
+}
+```
+
+`GroupRevision`, `SourceRevision` and `ExplicitRevision` describe inputs at graph recording time. The source value is a combined fingerprint. A camera or transform change can also invalidate the mask. `MaskGeneration` stays constant on reuse and is zero in EveryRender mode. Compare generations within one renderer feature and camera lifetime. `MaskPasses` counts executed mask passes, including the separate GLES depth pass. A direct field has both `FieldHit` and `FieldRebuilt` false. `SeedPixels` counts the work rectangle multiplied by executed seed and jump passes. These counters describe submitted render work and do not measure GPU time. Read `Reason` only when a formatted status is needed.
+
 ## Requirements
 
 ### Dependencies
@@ -117,7 +131,7 @@ Replaced textures and captured materials share an enclosing rendering-context li
 
 Use Unity 6000.7. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
 
-See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.10/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
+See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.11/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
 
 ## Change log
 
