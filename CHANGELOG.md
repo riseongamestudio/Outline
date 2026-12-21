@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.10] - 2026-12-21
+
+- Combine seed creation with the first jump for wide Visible outlines. Preserve seed ordering and work bounds while removing one full intermediate field.
+- Skip live depth sampling for empty, covered and out-of-radius pixels. Keep both scene depth checks for visible rim pixels.
+
 ## [1.0.9] - 2026-12-21
 
 - Skip empty pixels when a narrow Visible outline reuses its mask. Preserve the original resolution, fractional edges and live depth tests.

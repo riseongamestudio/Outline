@@ -76,6 +76,19 @@ Shader "Hidden/RiseOn/Outline/DepthComposite" {
         }
         return float4(_OutlineColor.rgb,_OutlineColor.a*alpha);
     }
+    // Wide JFA keeps the exact existing nearest seed and live depth semantics.
+    // Reject empty/covered/out-of-radius destinations before any depth texture read.
+    float4 FragWideVisible(Varyings input):SV_Target {
+        float2 q=SAMPLE_TEXTURE2D_LOD(_OutlineSeeds,sampler_OutlinePointClamp,input.uv,0).rg;
+        if(q.x<0) return 0;
+        if(all(int2(q*_OutlineSize.xy)==int2(input.uv*_OutlineSize.xy))) return 0;
+        float distance=length((q-input.uv)*_OutlineSize.xy);
+        float alpha=saturate(_OutlineStyle.x+.5-distance);
+        if(alpha<=0) return 0;
+        float seed=Target(q);
+        if(seed>Scene(input.uv)+_OutlineStyle.y || seed>Scene(q)+_OutlineStyle.y) return 0;
+        return float4(_OutlineColor.rgb,_OutlineColor.a*alpha);
+    }
     // No scene or target depth is sampled by any coverage-only entry point.
     float CoverageAlpha(float2 uv) {
         if (Coverage(uv)>.5) return 0;
@@ -159,6 +172,15 @@ Shader "Hidden/RiseOn/Outline/DepthComposite" {
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment FragOccupancy
+            #pragma target 3.0
+            ENDHLSL
+        }
+        Pass {
+            Name "WideEarlyDepthComposite"
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragWideVisible
             #pragma target 3.0
             ENDHLSL
         }

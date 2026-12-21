@@ -819,6 +819,8 @@ namespace RiseOn.Outline.RenderTests {
             try {
                 yield return null; yield return null; yield return null;
                 if (!frames[frames.Count - 1].Wide) Assert.Ignore("The device uses the supported disk fallback; wide-seed cache requires RG32F.");
+                Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt && frame.JumpPasses > 0 && frame.SeedPasses == 0),
+                    "Wide Visible rebuilds must fold seed creation into the first jump.");
                 var before = Read("live-depth-before"); frames.Clear(); blocker.transform.position = new Vector3(.8f, 0, -2);
                 yield return null; yield return null;
                 var cached = Read("live-depth-cached-occluder");

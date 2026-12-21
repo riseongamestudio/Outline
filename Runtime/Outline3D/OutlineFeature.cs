@@ -427,8 +427,11 @@ namespace RiseOn.Outline {
                         if (!always && cached && !rebuild) seeds = field;
                         else if (!always || !field.IsValid() || rebuild) {
                             var seedDesc = Description(width, height, seedFormat, "Outline3D seeds");
-                            seeds = graph.CreateTexture(seedDesc); RecordSeed(graph, targetMask, seeds, record, 0, 0, false);
-                            for (var jump = OutlineRoi.FirstJump(radius, width, height); jump > 0; jump >>= 1) {
+                            var firstJump = OutlineRoi.FirstJump(radius, width, height);
+                            seeds = graph.CreateTexture(seedDesc);
+                            var fusedFirst = !always && jfa.passCount >= 5;
+                            RecordSeed(graph, targetMask, seeds, record, fusedFirst ? firstJump : 0, fusedFirst ? 4 : 0, false);
+                            for (var jump = fusedFirst ? firstJump >> 1 : firstJump; jump > 0; jump >>= 1) {
                                 var destination = graph.CreateTexture(seedDesc); RecordSeed(graph, seeds, destination, record, jump, 1, false); seeds = destination;
                             }
                             var refined = !always && field.IsValid() ? field : graph.CreateTexture(seedDesc);
@@ -439,7 +442,7 @@ namespace RiseOn.Outline {
                     if (always) {
                         if (field.IsValid()) RecordComposite(graph, default, default, default, default, field, resources.activeColorTexture, record, group.Color, false, 2, "Outline3D Cached Coverage Composite", compositeTiming);
                         else RecordComposite(graph, targetMask, default, default, seeds, default, resources.activeColorTexture, record, group.Color, false, 3, "Outline3D Direct Coverage Composite", compositeTiming);
-                    } else RecordComposite(graph, targetMask, targetDepth, resources.cameraDepthTexture, seeds, record.coverageBound ? field : default, resources.activeColorTexture, record, group.Color, packedDepth, 0, wide ? "Outline3D JFA Depth Composite" : "Outline3D Disk Depth Composite", compositeTiming);
+                    } else RecordComposite(graph, targetMask, targetDepth, resources.cameraDepthTexture, seeds, record.coverageBound ? field : default, resources.activeColorTexture, record, group.Color, packedDepth, wide && composite.passCount >= 6 ? 5 : 0, wide ? "Outline3D JFA Depth Composite" : "Outline3D Disk Depth Composite", compositeTiming);
                 }
             }
             private static TextureDesc Description(int width, int height, GraphicsFormat format, string name) => new(width, height) { colorFormat = format, depthBufferBits = DepthBits.None, msaaSamples = MSAASamples.None, filterMode = FilterMode.Point, name = name };
@@ -470,6 +473,7 @@ namespace RiseOn.Outline {
                     // Every sampled texel outside the written work region is an explicit invalid seed.
                     context.cmd.ClearRenderTarget(RTClearFlags.Color, new Color(-1, -1, 0, 0), 1, 0);
                     var properties = new MaterialPropertyBlock(); properties.SetVector(seedSizeId, draw.size); properties.SetFloat(jumpId, draw.step);
+                    properties.SetVector("_OutlineSeedWork", new Vector4(draw.work.xMin, draw.work.yMin, draw.work.xMax, draw.work.yMax));
                     // Resolve the private graph texture only while this raster callback owns its read dependency.
                     properties.SetTexture(seedSourceId, (Texture)draw.source);
                     context.cmd.EnableScissorRect(draw.work); context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.pass, MeshTopology.Triangles, 3, 1, properties); context.cmd.DisableScissorRect();
