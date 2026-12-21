@@ -87,7 +87,9 @@ namespace RiseOn.Outline {
             public readonly ulong ExplicitRevision, SourceRevision, MaskGeneration;
             public readonly float Radius;
             public readonly Rect Output, Work;
-            public readonly GraphicsFormat MaskFormat, DepthFormat, FieldFormat;
+            /// <summary>None when the first jump extracts coverage from the nearest-depth texture.</summary>
+            public readonly GraphicsFormat MaskFormat;
+            public readonly GraphicsFormat DepthFormat, FieldFormat;
             private readonly bool tracked;
             public long SeedPixels => (long)Work.width * (long)Work.height * (SeedPasses + JumpPasses);
             public bool FieldHit => !FieldRebuilt && FieldFormat != GraphicsFormat.None && (!UsesSceneDepth || Wide || CoverageBound);
@@ -105,7 +107,7 @@ namespace RiseOn.Outline {
                 SeedPasses = seedPasses; JumpPasses = jumpPasses; Radius = radius; Output = output; Work = work;
             }
             public override string ToString() =>
-                "Single-sample " + MaskFormat + "; " + (!UsesSceneDepth ? "depth-free" : "sampled target depth " + DepthFormat + "; live scene depth") +
+                (MaskFormat == GraphicsFormat.None ? "Coverage from depth" : "Single-sample " + MaskFormat) + "; " + (!UsesSceneDepth ? "depth-free" : "sampled target depth " + DepthFormat + "; live scene depth") +
                 "; MSAA " + Msaa + "; render " + Width + "x" + Height + "; radius " + Radius + (Separable ? "; exact rows" : Wide ? "; JFA" : "; disk") +
                 "; mask " + (MaskRebuilt ? "rebuilt" : "hit") + "; field " + (FieldRebuilt ? "rebuilt" : FieldHit ? "hit" : "direct") +
                 "; seed passes " + SeedPasses + "; jump passes " + JumpPasses + "; work pixels " + (long)(Work.width * Work.height) +
@@ -224,12 +226,12 @@ namespace RiseOn.Outline {
                 internal ulong generation;
                 internal bool maskValid, fieldValid;
                 // A lost/recreated native texture has no cached contents even if its C# handle survived.
-                internal bool IsCreated => Created(mask) && (layout.depth == GraphicsFormat.None || Created(depth)) && (layout.field == GraphicsFormat.None || field == null && !fieldValid || Created(field));
+                internal bool IsCreated => (layout.mask == GraphicsFormat.None || Created(mask)) && (layout.depth == GraphicsFormat.None || Created(depth)) && (layout.field == GraphicsFormat.None || field == null && !fieldValid || Created(field));
                 private static bool Created(RTHandle handle) => handle != null && handle.rt != null && handle.rt.IsCreated();
                 internal readonly OutlineRenderingLifetime.Lease lifetime;
                 internal Storage(Layout layout, bool coverage, bool deferField = false) {
                     this.layout = layout; lifetime = new OutlineRenderingLifetime.Lease(Release);
-                    mask = Allocate(layout, layout.mask, "Outline3D cached mask");
+                    if (layout.mask != GraphicsFormat.None) mask = Allocate(layout, layout.mask, "Outline3D cached mask");
                     if (layout.depth != GraphicsFormat.None) depth = Allocate(layout, layout.depth, "Outline3D cached depth");
                     if (layout.field != GraphicsFormat.None && !deferField) AllocateField(coverage);
                 }
@@ -367,7 +369,6 @@ namespace RiseOn.Outline {
                     var depthFormat = GraphicsFormat.None; var sampledDepthFormat = GraphicsFormat.None;
                     if (!always) {
                         if (!resources.cameraDepthTexture.IsValid()) { group.Report(OutlineStatus.Unsupported, "No resolved cameraDepthTexture at this injection point. Use AfterRenderingTransparents, or AfterOpaques depth copy."); continue; }
-                        if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.OpenGLES3 && SystemInfo.supportedRenderTargetCount < 2) { group.Report(OutlineStatus.Unsupported, "Outline3D Visible requires two simultaneous color targets for coverage and nearest depth."); continue; }
                         depthFormat = DepthSupported(GraphicsFormat.D32_SFloat) ? GraphicsFormat.D32_SFloat : DepthSupported(GraphicsFormat.D32_SFloat_S8_UInt) ? GraphicsFormat.D32_SFloat_S8_UInt : DepthSupported(GraphicsFormat.D24_UNorm_S8_UInt) ? GraphicsFormat.D24_UNorm_S8_UInt : GraphicsFormat.None;
                         sampledDepthFormat = Supports(GraphicsFormat.R32_SFloat) ? GraphicsFormat.R32_SFloat : Supports(GraphicsFormat.R8G8B8A8_UNorm) ? GraphicsFormat.R8G8B8A8_UNorm : GraphicsFormat.None;
                         if (depthFormat is GraphicsFormat.None || sampledDepthFormat is GraphicsFormat.None) { group.Report(OutlineStatus.Unsupported, "No renderable, sampleable target-depth format."); continue; }
@@ -396,8 +397,16 @@ namespace RiseOn.Outline {
                     var output = group.ConservativeRoi ? OutlineRoi.Conservative(camera, bounds, width, height, radius) : new Rect(0, 0, width, height);
                     if (output.width <= 0 || output.height <= 0) { group.Report(OutlineStatus.NotVisible, "The conservative output region is empty."); continue; }
                     var work = OutlineRoi.Expand(output, separable ? 6 : wide ? OutlineRoi.JumpHalo(radius, width, height) : Mathf.CeilToInt(radius + .5f), width, height);
-                    var layout = new Layout(width, height, descriptor.msaaSamples, format, sampledDepthFormat, depthFormat, fieldFormat, descriptor.graphicsFormat);
-                    var record = new Record { owner = group, cameraId = camera.GetEntityId(), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = format, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
+                    // The nearest-depth pass reserves red = 1 for empty texels, in both
+                    // R32 and packed RGBA8. Its first jump needs no separate mask draw.
+                    var depthMask = packedOffsets && jfa.passCount >= 7;
+                    if (!always && !depthMask && SystemInfo.graphicsDeviceType != GraphicsDeviceType.OpenGLES3 && SystemInfo.supportedRenderTargetCount < 2) {
+                        group.Report(OutlineStatus.Unsupported, "This Visible path requires two simultaneous color targets for coverage and nearest depth.");
+                        continue;
+                    }
+                    var maskFormat = depthMask ? GraphicsFormat.None : format;
+                    var layout = new Layout(width, height, descriptor.msaaSamples, maskFormat, sampledDepthFormat, depthFormat, fieldFormat, descriptor.graphicsFormat);
+                    var record = new Record { owner = group, cameraId = camera.GetEntityId(), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = maskFormat, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
                     var redraw = true; var rebuild = fieldFormat != GraphicsFormat.None;
                     if (cached) {
                         var key = (camera, group);
@@ -431,15 +440,14 @@ namespace RiseOn.Outline {
                     // Only a silhouette actually reused from a prior render earns the bound.
                     record.coverageBound = coverageBound && !redraw;
                     if (record.coverageBound || packedOffsets) record.storage.AllocateField(record.coverageBound);
-                    var targetMask = cached ? graph.ImportTexture(record.storage.mask) : graph.CreateTexture(Description(width, height, format, "Outline3D mask"));
+                    var targetMask = depthMask ? default : cached ? graph.ImportTexture(record.storage.mask) : graph.CreateTexture(Description(width, height, format, "Outline3D mask"));
                     var targetDepth = always ? default : cached ? graph.ImportTexture(record.storage.depth) : graph.CreateTexture(Description(width, height, sampledDepthFormat, "Outline3D sampleable target depth"));
                     var field = fieldFormat == GraphicsFormat.None || record.storage.field == null ? default : graph.ImportTexture(record.storage.field);
-                    // GLES can route mixed-format MRT attachments inconsistently. Keep the same
-                    // alpha test, geometry and culling, and write the nearest depth separately.
-                    var split = !always && SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3;
+                    // GLES uses separate draws when both coverage and depth targets are needed.
+                    var split = !always && !depthMask && SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3;
                     for (var index = 0; redraw && index < (split ? 2 : 1); ++index) {
                         var coverageOnly = always || (split && index == 0);
-                        var depthOnly = split && index == 1;
+                        var depthOnly = depthMask || split && index == 1;
                         using var builder = graph.AddRasterRenderPass<MaskData>(coverageOnly ? "Outline3D Coverage Mask" : "Outline3D Depth Mask", out var data, maskTiming);
                         data.elements = elements; data.materials = masks; data.packedDepth = packedDepth; data.always = coverageOnly; data.depthOnly = depthOnly; data.complete = !split || depthOnly; data.viewProjection = viewProjection; data.record = record;
                         // Every mask attachment is cleared before drawing any geometry.
@@ -451,7 +459,8 @@ namespace RiseOn.Outline {
                         }
                         builder.AllowPassCulling(false);
                         builder.SetRenderFunc(static (MaskData draw, RasterGraphContext context) => {
-                            context.cmd.ClearRenderTarget(draw.always ? RTClearFlags.Color : RTClearFlags.All, Color.clear, 1, 0);
+                            var clear = draw.record.maskFormat == GraphicsFormat.None ? Color.white : Color.clear;
+                            context.cmd.ClearRenderTarget(draw.always ? RTClearFlags.Color : RTClearFlags.All, clear, 1, 0);
                             var properties = context.renderGraphPool.GetTempMaterialPropertyBlock();
                             foreach (var element in draw.elements) {
                                 if (element.Mesh == null) continue;
@@ -483,7 +492,8 @@ namespace RiseOn.Outline {
                             var firstJump = OutlineRoi.FirstJump(radius, width, height);
                             seeds = graph.CreateTexture(seedDesc);
                             var fusedFirst = !always && jfa.passCount >= 5;
-                            RecordSeed(graph, targetMask, seeds, record, fusedFirst ? firstJump : 0, fusedFirst ? 4 : 0, false);
+                            RecordSeed(graph, depthMask ? targetDepth : targetMask, seeds, record, fusedFirst ? firstJump : 0,
+                                depthMask ? 6 : fusedFirst ? 4 : 0, false);
                             for (var jump = fusedFirst ? firstJump >> 1 : firstJump; jump > 0; jump >>= 1) {
                                 var destination = graph.CreateTexture(seedDesc); RecordSeed(graph, seeds, destination, record, jump, 1, false); seeds = destination;
                             }

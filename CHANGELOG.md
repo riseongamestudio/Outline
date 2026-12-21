@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.13] - 2026-12-22
+
+- Reuse the nearest-depth texture for coverage on supported cached Visible outlines above 4 and up to 6.5 render pixels. This removes one coverage texture and the extra geometry pass on OpenGL ES 3.
+- Keep alpha clipping, live scene depth, seed selection and fallback paths intact. Cover clip-plane boundaries and recovery after depth texture loss in rendering tests.
+
 ## [1.0.12] - 2026-12-22
 
 - Store the final nearest-seed offset at one byte per pixel for supported cached Visible radii above 4 and up to 6.5 pixels. Keep jump comparisons in full precision and evaluate live depth on each render.

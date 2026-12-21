@@ -5,6 +5,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Format = UnityEngine.Experimental.Rendering.GraphicsFormat;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -174,7 +175,8 @@ namespace RiseOn.Outline.RenderTests {
             Assert.AreEqual(hit.SourceRevision, rebuilt.SourceRevision);
             Assert.AreNotEqual(hit.MaskGeneration, rebuilt.MaskGeneration);
             Assert.IsTrue(rebuilt.MaskRebuilt && rebuilt.FieldRebuilt && !rebuilt.FieldHit);
-            Assert.AreEqual(SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3 ? 2 : 1, rebuilt.MaskPasses);
+            var separateMask = rebuilt.MaskFormat != Format.None;
+            Assert.AreEqual(separateMask && SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES3 ? 2 : 1, rebuilt.MaskPasses);
             Assert.AreEqual(5, rebuilt.SeedPasses + rebuilt.JumpPasses);
             Assert.Greater(rebuilt.SeedPixels, 0L);
             yield return null;
@@ -218,7 +220,7 @@ namespace RiseOn.Outline.RenderTests {
                 yield return null; yield return null;
                 Assert.IsTrue(group.TryGetRenderDiagnostics(out var stats), group.Reason);
                 Assert.IsTrue(stats.FieldHit && stats.Wide && stats.UsesSceneDepth);
-                if (stats.MaskFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.R8_UNorm)
+                if (stats.MaskFormat == Format.None || stats.MaskFormat == Format.R8_UNorm)
                     Assert.AreEqual(radius <= 6.5f ? UnityEngine.Experimental.Rendering.GraphicsFormat.R8_UNorm :
                         UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32_SFloat, stats.FieldFormat);
                 blocker.transform.position += new Vector3(.14f, .06f, 0);
@@ -228,6 +230,55 @@ namespace RiseOn.Outline.RenderTests {
                 yield return null; yield return null;
                 Equal(cached, Read("offsets-full-" + pose), "offsets-full-" + pose);
                 group.CacheMode = OutlineCacheMode.Static; group.ConservativeRoi = true;
+                ++pose;
+            }
+        }
+        private sealed class ClippedSource : IOutline3DSource {
+            internal Mesh Mesh;
+            internal Texture Texture;
+            internal float Z;
+            public IEnumerable<Renderer> Represents => Array.Empty<Renderer>();
+            public void GetSnapshot(List<Outline3DElement> elements, out ulong revision, out Bounds? bounds) {
+                revision = 0; bounds = null;
+                var matrix = Matrix4x4.TRS(new Vector3(.25f, .3f, Z), Quaternion.identity, new Vector3(2, 2, 1));
+                elements.Add(new Outline3DElement(Mesh, 0, matrix, Texture, cull: CullMode.Off));
+            }
+            public void Dispose() { }
+        }
+        [UnityTest] public IEnumerator DepthMaskPreservesClippingAtBothPlanesAndRecoversLostDepth() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            var quad = Keep(GameObject.CreatePrimitive(PrimitiveType.Quad)); quad.SetActive(false);
+            var texture = Keep(new Texture2D(4, 1, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point });
+            texture.SetPixels(new[] { Color.white, Color.clear, Color.clear, Color.white }); texture.Apply();
+            var source = new ClippedSource { Mesh = quad.GetComponent<MeshFilter>().sharedMesh, Texture = texture };
+            var group = Go("Clipped depth mask").AddComponent<Outline3DGroup>();
+            group.Camera = camera; group.Width = 4.32f; group.Color = Color.white;
+            group.Add(source);
+            camera.nearClipPlane = 1; camera.farClipPlane = 17;
+            var pose = 0;
+            foreach (var z in new[] { -8.999999f, 0f, 6.999999f }) {
+                source.Z = z;
+                group.CacheMode = OutlineCacheMode.Static;
+                yield return null; yield return null;
+                Assert.IsTrue(group.TryGetRenderDiagnostics(out var hit), group.Reason);
+                Assert.IsTrue(hit.FieldHit && hit.UsesSceneDepth);
+                if (hit.FieldFormat == Format.R8_UNorm) {
+                    Assert.AreEqual(Format.None, hit.MaskFormat);
+                    Assert.IsEmpty(CapturedHandles(ActiveOutlineFeature(), "mask"));
+                }
+                var cached = Read("depth-mask-" + pose);
+                Assert.IsTrue(Array.Exists(cached, pixel => pixel.r > 220), "A seed close to the clip plane must remain visible.");
+                var depth = CapturedHandles(ActiveOutlineFeature(), "depth");
+                Assert.AreEqual(1, depth.Length);
+                depth[0].rt.Release();
+                yield return null;
+                Assert.IsTrue(group.TryGetRenderDiagnostics(out var rebuilt), group.Reason);
+                Assert.IsTrue(rebuilt.MaskRebuilt && rebuilt.FieldRebuilt);
+                Assert.AreNotEqual(hit.MaskGeneration, rebuilt.MaskGeneration);
+                Equal(cached, Read("depth-mask-recreated-" + pose), "lost-depth-" + pose);
+                group.CacheMode = OutlineCacheMode.EveryRender;
+                yield return null; yield return null;
+                Equal(cached, Read("depth-mask-reference-" + pose), "depth-mask-reference-" + pose);
                 ++pose;
             }
         }

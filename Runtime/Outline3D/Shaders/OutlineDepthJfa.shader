@@ -40,23 +40,31 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
     // texture/pass. Preserve the original y/x tie order and the original seed-UV
     // float roundtrip when comparing distances. Work-boundary texels were invalid
     // in the materialized seed pass and must remain invalid here.
-    float4 SeedFirstJump(Varyings input):SV_Target {
+    bool HasSeed(int2 pixel,bool fromDepth) {
+        float value=LOAD_TEXTURE2D(_OutlineSeedSource,pixel).r;
+        // R32 is capped below one. Packed depth stores floor(raw * 255) / 255
+        // in red, so its maximum red byte is 254. Both formats clear to white.
+        return fromDepth ? value<1.0 : value>.5;
+    }
+    float4 FirstJump(Varyings input,bool fromDepth) {
         int2 pixel=int2(input.positionCS.xy)+int2(_OutlineSeedWindow.xy);
-        if(LOAD_TEXTURE2D(_OutlineSeedSource,pixel).r>.5)
+        if(HasSeed(pixel,fromDepth))
             return float4((float2(pixel)+.5)*_OutlineSeedSize.zw,0,1);
         float2 best=float2(-1,-1);float distance=1e30;
         [unroll] for(int y=-1;y<=1;++y) [unroll] for(int x=-1;x<=1;++x) {
             int2 p=pixel+int2(x,y)*(int)_OutlineJump;
             if(all(p>=int2(_OutlineSeedWork.xy)) && all(p<int2(_OutlineSeedWork.zw))) {
-                float mask=LOAD_TEXTURE2D(_OutlineSeedSource,p).r;
+                bool covered=HasSeed(p,fromDepth);
                 float2 seed=(float2(p)+.5)*_OutlineSeedSize.zw;
                 float2 delta=seed*_OutlineSeedSize.xy-(float2(pixel)+.5);
                 float d=dot(delta,delta);
-                if(mask>.5 && d<distance){distance=d;best=seed;}
+                if(covered && d<distance){distance=d;best=seed;}
             }
         }
         return float4(best,0,1);
     }
+    float4 SeedFirstJump(Varyings input):SV_Target { return FirstJump(input,false); }
+    float4 DepthFirstJump(Varyings input):SV_Target { return FirstJump(input,true); }
     // Bounded Euclidean distance transform for depth-free coverage. The row
     // stores integer squared distances 0..36 or 49 (no seed) in one UNorm byte.
     // A clamped duplicate can never beat the in-bounds copy of the same seed.
@@ -135,6 +143,11 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
             #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment JumpPacked
+            ENDHLSL }
+        Pass { HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment DepthFirstJump
             ENDHLSL }
     }
 }
