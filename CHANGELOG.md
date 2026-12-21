@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.14] - 2026-12-22
+
+- Add an opt-in Use Depth Attachment setting on OutlineFeature to avoid requesting a camera depth copy for single-sample Visible outlines after transparents.
+- Expose the actual depth source through RenderDiagnostics.UsesDepthAttachment. Test moving occluders, camera depth requests and visibility changes.
+
 ## [1.0.13] - 2026-12-22
 
 - Reuse the nearest-depth texture for coverage on supported cached Visible outlines above 4 and up to 6.5 render pixels. This removes one coverage texture and the extra geometry pass on OpenGL ES 3.

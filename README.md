@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.13"}
+{"com.riseon.outline": "1.0.14"}
 ```
 <!-- /riseon:self-install -->
 
@@ -85,7 +85,13 @@ At up to 4 render pixels, disk dilation takes the union of depth-valid seeds, in
 
 Mask format falls back from R8 to RGBA8. For cached Visible outlines with packed offsets and the depth-seed pass, one nearest-depth draw also supplies coverage. The red channel is cleared to one. Written fragments always have red below one, including when depth is packed into RGBA8. The first jump reads that channel directly. In this mode `MaskFormat` is `None`, `DepthFormat` identifies the source texture, and `MaskPasses` is one on a rebuild and zero on a hit. Other Visible paths write a separate mask. They use two draws on OpenGL ES 3 or two simultaneous color targets on other backends. Its nearest target depth uses R32 float when supported, otherwise packed RGBA8; its private depth attachment selects D32, D32/S8 or D24/S8. AlwaysVisible uses coverage-only mask/composite passes without target or scene-depth sampling. The feature requests scene depth only if an admitted Visible group needs it. Native GLES3/Metal format and shader support require separate build/device evidence.
 
-The default injection point is AfterRenderingTransparents, before post-processing. Transparent surfaces that do not write depth can appear below the outline at that stage. For transparent composition after the outline, choose AfterRenderingOpaques with an AfterOpaques depth copy. Visible requires a valid resolved cameraDepthTexture at the selected stage; an MSAA attachment is not a fallback. Overlay stack cameras do not composite again, leaving overlay HUD above the outline. Base game cameras participate; SceneView requires debugging, and Preview/Reflection cameras do not participate. XR, TAA, dynamic resolution and partial camera viewports are not supported.
+The default injection point is AfterRenderingTransparents, before post-processing. Transparent surfaces that do not write depth can appear below the outline at that stage. For transparent composition after the outline, choose AfterRenderingOpaques with an AfterOpaques depth copy. By default, Visible requires a resolved cameraDepthTexture at the selected stage. It never directly samples a multisampled attachment. Overlay stack cameras do not composite again, leaving overlay HUD above the outline. Base game cameras participate; SceneView requires debugging, and Preview/Reflection cameras do not participate. XR, TAA, dynamic resolution and partial camera viewports are not supported.
+
+### Reading live camera depth
+
+Enable **Use Depth Attachment** on the renderer's OutlineFeature (or set `OutlineFeature.UseDepthAttachment`) when the intended occluders match the camera depth buffer after transparent rendering. The option is off by default. A transparent material that writes depth can occlude the rim here even if an earlier URP depth copy would have missed it. Compare the result with your opaque and transparent occluders before enabling the option in a game.
+
+With AfterRenderingTransparents, a single base game camera resolving the final target, depth texture support, MSAA off and no camera depth texture request, the pass requests intermediate attachments and reads live depth directly at the seed and destination. The other supported configurations keep the resolved depth path. AlwaysVisible never needs scene depth. Check `RenderDiagnostics.UsesDepthAttachment` on the rendered group to see which path ran. Other renderer features can still request their own depth copies. The option does not remove intermediate attachments or the final color blit.
 
 Opaque and alpha-clipped MeshRenderers support BaseMap/MainTex, texture transform, cutoff, BaseColor alpha and property blocks. Transparent targets, custom GPU vertex deformation, Skinned, LODGroup and static-batched targets are not declared supported by the renderer collector. Use an explicit mesh source for a proxy. Ordinary callers do not need to manage Render Graph textures.
 
@@ -131,7 +137,7 @@ if (group.TryGetRenderDiagnostics(out var sample) &&
 
 Use Unity 6000.7. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
 
-See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.13/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
+See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.14/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
 
 ## Change log
 

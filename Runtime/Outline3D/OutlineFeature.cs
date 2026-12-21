@@ -80,6 +80,8 @@ namespace RiseOn.Outline {
         internal static event Action<Outline3DBase, RenderDiagnostics> Rendered;
         /// <summary>Completed render work for one group and camera, without allocating a status string.</summary>
         public readonly struct RenderDiagnostics {
+            /// <summary>True when the composite samples the current camera depth attachment directly.</summary>
+            public readonly bool UsesDepthAttachment;
             public readonly bool MaskRebuilt, FieldRebuilt, Wide, UsesSceneDepth, TargetBackbuffer, OutputFlipped, CoverageBound, Separable;
             public readonly int Width, Height, MaskPasses, SeedPasses, JumpPasses, Frame, Msaa;
             public readonly EntityId CameraId;
@@ -96,8 +98,8 @@ namespace RiseOn.Outline {
             internal RenderDiagnostics(EntityId cameraId, uint groupRevision, ulong explicitRevision, ulong sourceRevision, ulong maskGeneration,
                 int maskPasses, bool fieldRebuilt, bool wide, bool usesSceneDepth, int width, int height,
                 int seedPasses, int jumpPasses, float radius, Rect output, Rect work, bool targetBackbuffer, bool outputFlipped,
-                bool coverageBound, bool separable, int msaa, GraphicsFormat maskFormat, GraphicsFormat depthFormat, GraphicsFormat fieldFormat) {
-                CoverageBound = coverageBound; Separable = separable; Frame = Time.frameCount; Msaa = msaa;
+                bool coverageBound, bool separable, bool usesDepthAttachment, int msaa, GraphicsFormat maskFormat, GraphicsFormat depthFormat, GraphicsFormat fieldFormat) {
+                UsesDepthAttachment = usesDepthAttachment; CoverageBound = coverageBound; Separable = separable; Frame = Time.frameCount; Msaa = msaa;
                 MaskFormat = maskFormat; DepthFormat = depthFormat; FieldFormat = fieldFormat;
                 tracked = OutlineRenderingLifetime.IsTrusted;
                 TargetBackbuffer = targetBackbuffer; OutputFlipped = outputFlipped;
@@ -108,7 +110,7 @@ namespace RiseOn.Outline {
             }
             public override string ToString() =>
                 (MaskFormat == GraphicsFormat.None ? "Coverage from depth" : "Single-sample " + MaskFormat) + "; " + (!UsesSceneDepth ? "depth-free" : "sampled target depth " + DepthFormat + "; live scene depth") +
-                "; MSAA " + Msaa + "; render " + Width + "x" + Height + "; radius " + Radius + (Separable ? "; exact rows" : Wide ? "; JFA" : "; disk") +
+                (UsesDepthAttachment ? "; direct attachment" : "") + "; MSAA " + Msaa + "; render " + Width + "x" + Height + "; radius " + Radius + (Separable ? "; exact rows" : Wide ? "; JFA" : "; disk") +
                 "; mask " + (MaskRebuilt ? "rebuilt" : "hit") + "; field " + (FieldRebuilt ? "rebuilt" : FieldHit ? "hit" : "direct") +
                 "; seed passes " + SeedPasses + "; jump passes " + JumpPasses + "; work pixels " + (long)(Work.width * Work.height) +
                 "; processed seed pixels " + SeedPixels + "; output pixels " + (long)(Output.width * Output.height) + "; field format " + FieldFormat +
@@ -116,6 +118,10 @@ namespace RiseOn.Outline {
         }
         [SerializeField] protected RenderPassEvent injectionPoint = RenderPassEvent.AfterRenderingTransparents;
         [SerializeField] protected bool debugSceneView;
+        [SerializeField, Tooltip("Read the live depth attachment after transparents instead of requesting a separate URP depth copy. Enable only when the current depth matches the intended occluders.")]
+        private bool useDepthAttachment;
+        /// <summary>Opt in to current post-transparent depth on eligible single-sample game cameras.</summary>
+        public bool UseDepthAttachment { get => useDepthAttachment; set => useDepthAttachment = value; }
         [SerializeField] protected Shader maskShader;
         [SerializeField] protected Shader compositeShader;
         private Material mask;
@@ -168,7 +174,14 @@ namespace RiseOn.Outline {
             }
             if (!any) return;
             if (camera.rect != new Rect(0,0,1,1)) { Report(camera,"Partial camera viewports have no validated depth/target mapping in v1."); return; }
-            pass.ConfigureInput(needsDepth ? ScriptableRenderPassInput.Depth : ScriptableRenderPassInput.None);
+            // At this injection point the live attachment includes transparent depth writers.
+            // A single-sample intermediate is readable without resolving or copying the full frame.
+            var direct = needsDepth && useDepthAttachment && injectionPoint == RenderPassEvent.AfterRenderingTransparents &&
+                renderingData.cameraData.cameraType == CameraType.Game && renderingData.cameraData.resolveFinalTarget &&
+                !renderingData.cameraData.requiresDepthTexture && renderingData.cameraData.cameraTargetDescriptor.msaaSamples == 1 &&
+                SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.Depth);
+            pass.requiresIntermediateTexture = direct;
+            pass.ConfigureInput(needsDepth && !direct ? ScriptableRenderPassInput.Depth : ScriptableRenderPassInput.None);
             pass.renderPassEvent = injectionPoint;
             pass.Admit();
             renderer.EnqueuePass(pass);
@@ -300,7 +313,7 @@ namespace RiseOn.Outline {
                 internal ulong generation;
                 internal EntityId cameraId;
                 internal int maskPasses;
-                internal bool fieldExecuted, wide, separable, always, backbuffer, outputFlipped, coverageBound;
+                internal bool directDepth, fieldExecuted, wide, separable, always, backbuffer, outputFlipped, coverageBound;
                 internal int width, height, msaa, seedPasses, jumpPasses;
                 internal float radius;
                 internal Rect output, work, seedWindow;
@@ -318,7 +331,7 @@ namespace RiseOn.Outline {
                     if (owner == null || !owner.isActiveAndEnabled) return;
                     var stats = new RenderDiagnostics(cameraId, maskKey.groupRevision, maskKey.explicitRevision, maskKey.sourceRevision, generation,
                         maskPasses, fieldExecuted, wide, !always, width, height, seedPasses, jumpPasses,
-                        radius, output, work, backbuffer, outputFlipped, coverageBound, separable, msaa, maskFormat, depthFormat, fieldFormat);
+                        radius, output, work, backbuffer, outputFlipped, coverageBound, separable, directDepth, msaa, maskFormat, depthFormat, fieldFormat);
                     owner.ReportReady(stats);
                     NotifyRendered(owner, stats);
                 }
@@ -366,9 +379,12 @@ namespace RiseOn.Outline {
                     if (group.WidthUnit is OutlineWidthUnit.ReferenceHeight) radius *= outputHeight / group.ReferenceHeight;
                     if (!float.IsFinite(radius)) { group.Report(OutlineStatus.Unsupported, "Width must be finite."); continue; }
                     var always = group.Visibility is OutlineVisibility.AlwaysVisible;
+                    var direct = !always && requiresIntermediateTexture;
+                    var sceneDepth = always ? default : direct ? resources.activeDepthTexture : resources.cameraDepthTexture;
                     var depthFormat = GraphicsFormat.None; var sampledDepthFormat = GraphicsFormat.None;
                     if (!always) {
-                        if (!resources.cameraDepthTexture.IsValid()) { group.Report(OutlineStatus.Unsupported, "No resolved cameraDepthTexture at this injection point. Use AfterRenderingTransparents, or AfterOpaques depth copy."); continue; }
+                        if (direct && resources.isActiveTargetBackBuffer) { group.Report(OutlineStatus.Unsupported, "Camera depth attachment is not sampleable."); continue; }
+                        if (!sceneDepth.IsValid()) { group.Report(OutlineStatus.Unsupported, "No resolved cameraDepthTexture at this injection point. Use AfterRenderingTransparents, or AfterOpaques depth copy."); continue; }
                         depthFormat = DepthSupported(GraphicsFormat.D32_SFloat) ? GraphicsFormat.D32_SFloat : DepthSupported(GraphicsFormat.D32_SFloat_S8_UInt) ? GraphicsFormat.D32_SFloat_S8_UInt : DepthSupported(GraphicsFormat.D24_UNorm_S8_UInt) ? GraphicsFormat.D24_UNorm_S8_UInt : GraphicsFormat.None;
                         sampledDepthFormat = Supports(GraphicsFormat.R32_SFloat) ? GraphicsFormat.R32_SFloat : Supports(GraphicsFormat.R8G8B8A8_UNorm) ? GraphicsFormat.R8G8B8A8_UNorm : GraphicsFormat.None;
                         if (depthFormat is GraphicsFormat.None || sampledDepthFormat is GraphicsFormat.None) { group.Report(OutlineStatus.Unsupported, "No renderable, sampleable target-depth format."); continue; }
@@ -406,7 +422,7 @@ namespace RiseOn.Outline {
                     }
                     var maskFormat = depthMask ? GraphicsFormat.None : format;
                     var layout = new Layout(width, height, descriptor.msaaSamples, maskFormat, sampledDepthFormat, depthFormat, fieldFormat, descriptor.graphicsFormat);
-                    var record = new Record { owner = group, cameraId = camera.GetEntityId(), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = maskFormat, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
+                    var record = new Record { directDepth = direct, owner = group, cameraId = camera.GetEntityId(), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = maskFormat, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
                     var redraw = true; var rebuild = fieldFormat != GraphicsFormat.None;
                     if (cached) {
                         var key = (camera, group);
@@ -509,7 +525,7 @@ namespace RiseOn.Outline {
                         // The dedicated wide shader reads coverage from the seed itself.
                         // Do not import a redundant mask dependency into the composite.
                         var useSeeds = wide && composite.passCount >= 6;
-                        RecordComposite(graph, useSeeds ? default : targetMask, targetDepth, resources.cameraDepthTexture, seeds,
+                        RecordComposite(graph, useSeeds ? default : targetMask, targetDepth, sceneDepth, seeds,
                             record.coverageBound ? field : default, resources.activeColorTexture, record, group.Color, packedDepth,
                             packedOffsets ? 6 : useSeeds ? 5 : 0, wide ? "Outline3D JFA Depth Composite" : "Outline3D Disk Depth Composite", compositeTiming);
                     }

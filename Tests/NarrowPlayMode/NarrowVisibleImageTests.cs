@@ -282,6 +282,56 @@ namespace RiseOn.Outline.RenderTests {
                 ++pose;
             }
         }
+        [UnityTest] public IEnumerator LiveDepthAttachmentMatchesCopyAndFallsBackForCameraRequests() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            var feature = ActiveOutlineFeature();
+            var additional = camera.GetUniversalAdditionalCameraData();
+            var initial = feature.UseDepthAttachment;
+            var initialRequest = additional.requiresDepthTexture;
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            var blocker = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            blocker.transform.localScale = new Vector3(.65f, 1.8f, .2f);
+            var renderer = target.GetComponent<Renderer>();
+            renderer.sharedMaterial = blocker.GetComponent<Renderer>().sharedMaterial =
+                Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = Color.gray });
+            var group = Go("Attachment comparison").AddComponent<Outline3DGroup>();
+            group.Camera = camera; group.Width = 4.32f; group.Color = Color.white;
+            group.CacheMode = OutlineCacheMode.ExplicitRevision; group.ConservativeRoi = true;
+            group.SetTargets(new[] { renderer });
+            try {
+                additional.requiresDepthTexture = false;
+                var pose = 0;
+                foreach (var x in new[] { -.5f, .5f, 1.5f }) {
+                    blocker.transform.position = new Vector3(x, .1f, -2);
+                    feature.UseDepthAttachment = false;
+                    yield return null; yield return null; yield return null;
+                    Assert.IsTrue(group.TryGetRenderDiagnostics(out var copy), group.Reason);
+                    Assert.IsFalse(copy.UsesDepthAttachment);
+                    var expected = Read("copied-scene-" + pose);
+                    feature.UseDepthAttachment = true;
+                    yield return null; yield return null;
+                    Assert.IsTrue(group.TryGetRenderDiagnostics(out var direct), group.Reason);
+                    Assert.IsTrue(direct.UsesDepthAttachment && direct.UsesSceneDepth && direct.FieldHit);
+                    Assert.AreEqual(copy.MaskGeneration, direct.MaskGeneration);
+                    Equal(expected, Read("direct-scene-" + pose), "direct-scene-" + pose);
+                    var white = Array.FindAll(expected, p => p.r > 245 && p.g > 245 && p.b > 245);
+                    Assert.IsNotEmpty(white);
+                    ++pose;
+                }
+                additional.requiresDepthTexture = true;
+                yield return null; yield return null;
+                Assert.IsTrue(group.TryGetRenderDiagnostics(out var requested), group.Reason);
+                Assert.IsTrue(requested.UsesSceneDepth && !requested.UsesDepthAttachment);
+                additional.requiresDepthTexture = false;
+                group.Visibility = OutlineVisibility.AlwaysVisible;
+                yield return null; yield return null;
+                Assert.IsTrue(group.TryGetRenderDiagnostics(out var free), group.Reason);
+                Assert.IsFalse(free.UsesSceneDepth || free.UsesDepthAttachment);
+            } finally {
+                feature.UseDepthAttachment = initial;
+                additional.requiresDepthTexture = initialRequest;
+            }
+        }
         [UnityTest] public IEnumerator VisibleDepthBindingStaysLocalAcrossCacheHitsAndModeChanges() {
             if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
             var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
