@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.9] - 2026-12-21
+
+- Skip empty pixels when a narrow Visible outline reuses its mask. Preserve the original resolution, fractional edges and live depth tests.
+- Rebuild cached outline textures after a native allocation is lost.
+
 ## [1.0.8] - 2026-12-20
 
 - Expose URP shader registration and per-renderer feature setup through typed Core CLI actions.

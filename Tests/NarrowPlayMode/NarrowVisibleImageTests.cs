@@ -1,0 +1,157 @@
+﻿using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+namespace RiseOn.Outline.RenderTests {
+    public class NarrowVisibleImageTests {
+        private readonly List<Object> owned = new();
+        private Camera camera;
+        private RenderTexture output;
+        private string Folder => Environment.GetEnvironmentVariable("RISEON_OUTLINE_ARTIFACTS") ?? Path.GetFullPath(Path.Combine(Application.dataPath, "../../artifacts/images"));
+        private T Keep<T>(T value) where T : Object { owned.Add(value); return value; }
+        private GameObject Go(string name) { return Keep(new GameObject(name)); }
+        [UnitySetUp] public IEnumerator Setup() {
+            camera = Go("Fixture camera").AddComponent<Camera>(); camera.transform.position = new Vector3(0, 0, -10);
+            camera.orthographic = true; camera.orthographicSize = 3; camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(.07f, .08f, .1f, 1); camera.allowHDR = false;
+            output = Keep(new RenderTexture(512, 512, 24, RenderTextureFormat.ARGB32)); output.Create(); camera.targetTexture = output;
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") != "2D") camera.GetUniversalAdditionalCameraData().requiresDepthTexture = true;
+            Directory.CreateDirectory(Folder);
+            yield return null; yield return null;
+        }
+        [UnityTearDown] public IEnumerator Cleanup() {
+            if (camera != null) camera.targetTexture = null;
+            for (var i = owned.Count - 1; i >= 0; --i) if (owned[i] != null) Object.Destroy(owned[i]);
+            owned.Clear(); yield return null;
+        }
+        private Color32[] Read(string name) {
+            var previous = RenderTexture.active; RenderTexture.active = output;
+            var texture = new Texture2D(output.width, output.height, TextureFormat.RGBA32, false);
+            texture.ReadPixels(new Rect(0, 0, output.width, output.height), 0, 0); texture.Apply(); RenderTexture.active = previous;
+            File.WriteAllBytes(Path.Combine(Folder, name + ".png"), texture.EncodeToPNG()); var pixels = texture.GetPixels32(); Object.Destroy(texture); return pixels;
+        }
+        private static int Compare(Color32[] expected, Color32[] actual, string name) {
+            var changed = 0; var max = 0;
+            for (var i = 0; i < actual.Length; ++i) {
+                var a = actual[i]; var b = expected[i]; var delta = Mathf.Max(Mathf.Abs(a.r-b.r), Mathf.Abs(a.g-b.g), Mathf.Abs(a.b-b.b), Mathf.Abs(a.a-b.a));
+                if (delta != 0) ++changed; max = Mathf.Max(max, delta);
+            }
+            File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("RISEON_OUTLINE_ARTIFACTS") ?? Path.GetFullPath(Path.Combine(Application.dataPath, "../../artifacts/images")), "pixels.txt"), name + ": changed=" + changed + ", max=" + max + "\n");
+            return changed;
+        }
+        private static void Equal(Color32[] expected,Color32[] actual,string name) { Assert.AreEqual(0,Compare(expected,actual,name),name+" must match exactly."); }
+        [UnityTest] public IEnumerator NarrowVisibleBoundMatchesDiskWithLiveDepthAndInvalidation() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            var targets = new List<Renderer>();
+            foreach (var x in new[] {-1.6f, 1.6f}) {
+                var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+                target.transform.position = new Vector3(x, .15f, 0); target.transform.localScale = new Vector3(1.2f, 1.6f, .6f);
+                target.transform.rotation = Quaternion.Euler(18, 35, 13);
+                targets.Add(target.GetComponent<Renderer>());
+            }
+            var blocker = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube)); blocker.transform.position = new Vector3(-1.1f, 0, -1);
+            blocker.transform.localScale = new Vector3(.8f, 2.4f, .2f);
+            foreach (var renderer in targets) renderer.sharedMaterial = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = new Color(.15f, .3f, .45f, 1) });
+            blocker.GetComponent<Renderer>().sharedMaterial = targets[0].sharedMaterial;
+            var group = Go("Narrow depth bound").AddComponent<Outline3DGroup>(); group.Camera = camera;
+            group.Width = 3.36f; group.Color = Color.white; group.CacheMode = OutlineCacheMode.Static; group.SetTargets(targets);
+            var frames = new List<OutlineFeature.RenderDiagnostics>();
+            Action<Outline3DBase, OutlineFeature.RenderDiagnostics> receive = (owner, stats) => { if (owner == group) frames.Add(stats); };
+            OutlineFeature.Rendered += receive;
+            try {
+                yield return null; yield return null; yield return null;
+                Assert.Greater(frames.Count, 0, group.Reason);
+                if (!frames[frames.Count - 1].CoverageBound) Assert.Ignore("The exact coverage-bound cache requires R8 occupancy support.");
+                Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt));
+                Assert.IsFalse(frames[frames.Count - 1].FieldRebuilt);
+                var initial = Read("narrow-bound-initial");
+                frames.Clear(); blocker.transform.position = new Vector3(1.1f, 0, -1);
+                yield return null; yield return null;
+                var moved = Read("narrow-bound-moving-occluder");
+                Assert.Greater(Compare(initial, moved, "narrow-moving-depth-must-change"), 0);
+                Assert.IsFalse(frames.Exists(frame => frame.MaskRebuilt || frame.FieldRebuilt), "Unrelated scene depth stays live without rebuilding the bound.");
+                foreach (var width in new[] {.25f, .51f, 1.1f, 2.88f, 3.36f, 4f}) {
+                    group.Width = width;
+                    foreach (var bias in new[] {.001f, 1.5f}) {
+                        group.DepthBias = bias; group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false;
+                        yield return null; yield return null; var expected = Read("narrow-reference-" + width + "-" + bias);
+                        group.CacheMode = OutlineCacheMode.Static; group.ConservativeRoi = true;
+                        yield return null; yield return null; yield return null;
+                        Equal(expected, Read("narrow-bound-" + width + "-" + bias), "narrow-bound-disk-" + width + "-" + bias);
+                        Assert.IsTrue(frames[frames.Count - 1].CoverageBound); Assert.IsFalse(frames[frames.Count - 1].FieldRebuilt);
+                    }
+                }
+                frames.Clear(); group.Color = new Color(1, .2f, .1f, .35f); group.DepthBias = .002f;
+                yield return null; yield return null;
+                Assert.IsFalse(frames.Exists(frame => frame.MaskRebuilt || frame.FieldRebuilt), "Tint/alpha/bias are live composition inputs.");
+                frames.Clear(); group.Width = 3.36f;
+                yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt)); Assert.IsFalse(frames.Exists(frame => frame.MaskRebuilt));
+                frames.Clear(); camera.transform.position += new Vector3(.13f, .07f, 0);
+                yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.MaskRebuilt)); Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt), "Camera projection/view invalidates both geometry and derived coverage.");
+                frames.Clear(); targets[0].transform.position += new Vector3(.2f, 0, 0);
+                yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.MaskRebuilt)); Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt), "Moved target invalidates the derived field.");
+                frames.Clear();
+                for (var step = 0; step < 3; ++step) { targets[0].transform.position += new Vector3(.03f, 0, 0); yield return null; }
+                Assert.IsFalse(frames.Exists(frame => frame.FieldRebuilt || frame.CoverageBound), "Continuously moving silhouettes must use direct disk without an additional resolve.");
+                yield return null; yield return null;
+                var other = Go("Independent bound camera").AddComponent<Camera>(); other.CopyFrom(camera);
+                other.transform.SetPositionAndRotation(camera.transform.position, camera.transform.rotation);
+                var otherOutput = Keep(new RenderTexture(384, 256, 24, RenderTextureFormat.ARGB32)); otherOutput.Create(); other.targetTexture = otherOutput;
+                other.GetUniversalAdditionalCameraData().requiresDepthTexture = true; group.Camera = null;
+                frames.Clear(); yield return null; yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.Width == 384 && frame.CoverageBound && !frame.MaskRebuilt && !frame.FieldRebuilt));
+                Assert.IsTrue(frames.Exists(frame => frame.Width == 512 && frame.CoverageBound && !frame.MaskRebuilt && !frame.FieldRebuilt));
+                frames.Clear(); other.transform.position += new Vector3(.2f, 0, 0);
+                yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.Width == 384 && frame.MaskRebuilt));
+                Assert.IsTrue(frames.Exists(frame => frame.Width == 384 && frame.FieldRebuilt));
+                Assert.IsFalse(frames.Exists(frame => frame.Width == 512 && (frame.MaskRebuilt || frame.FieldRebuilt)), "A second camera must not invalidate this camera's cache.");
+                other.enabled = false; other.targetTexture = null; group.Camera = camera; yield return null; yield return null;
+                // A native allocation may be lost while its RTHandle and key survive.
+                var fields = CapturedHandles(ActiveOutlineFeature(), "field");
+                Assert.Greater(fields.Length, 0, "A reused occupancy field must exist before simulating native resource loss.");
+                foreach (var handle in fields) handle.rt.Release();
+                frames.Clear(); yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.MaskRebuilt)); Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt), "Lost native field contents must never be reused.");
+                camera.targetTexture = null; output.Release(); output.width = 1080; output.height = 2400; output.Create(); camera.targetTexture = output;
+                frames.Clear(); yield return null; yield return null;
+                Assert.IsTrue(frames.Exists(frame => frame.MaskRebuilt)); Assert.IsTrue(frames.Exists(frame => frame.FieldRebuilt));
+                Assert.AreEqual(1080, frames[frames.Count - 1].Width); Assert.AreEqual(2400, frames[frames.Count - 1].Height);
+                var portrait = Read("narrow-bound-1080x2400");
+                group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false; yield return null; yield return null;
+                Equal(portrait, Read("narrow-reference-1080x2400"), "narrow-bound-portrait-reference");
+            } finally { OutlineFeature.Rendered -= receive; }
+        }
+        private OutlineFeature ActiveOutlineFeature() {
+            var renderer = camera.GetUniversalAdditionalCameraData().scriptableRenderer;
+            var property = typeof(ScriptableRenderer).GetProperty("rendererFeatures", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(property);
+            foreach (var feature in (IEnumerable<ScriptableRendererFeature>)property.GetValue(renderer)) if (feature is OutlineFeature outline && outline.isActive) return outline;
+            Assert.Fail("The active fixture renderer must own OutlineFeature."); return null;
+        }
+        private static RTHandle[] CapturedHandles(OutlineFeature feature, string kind = null) {
+            var pass = typeof(OutlineFeature).GetField("pass", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(feature);
+            var caches = (IDictionary)pass.GetType().GetField("caches", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(pass);
+            var result = new List<RTHandle>();
+            foreach (DictionaryEntry pair in caches) {
+                var storage = pair.Value.GetType().GetField("storage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(pair.Value);
+                foreach (var name in new[] {"mask", "depth", "field"}) {
+                    if (kind != null && name != kind) continue;
+                    var handle = (RTHandle)storage.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(storage);
+                    if (handle != null) result.Add(handle);
+                }
+            }
+            return result.ToArray();
+        }
+    }
+}

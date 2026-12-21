@@ -1,0 +1,16 @@
+{
+  "name": "RiseOn.Outline.NarrowRenderTests",
+  "rootNamespace": "RiseOn.Outline.NarrowRenderTests",
+  "references": [
+    "RiseOn.Outline",
+    "UnityEngine.UI",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "Unity.RenderPipelines.Core.Runtime"
+  ],
+  "defineConstraints": [
+    "ODIN_INSPECTOR_4_1"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}
