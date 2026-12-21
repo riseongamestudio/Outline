@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.0.15] - 2026-12-22
+
+- Check the jump neighbourhood once for interior pixels during wide outline rebuilds. Preserve per-sample clipping at work and texture boundaries, the original seed order and both live depth tests.
+- Compare cached and full-frame outlines at all four clipped screen corners.
+
 ## [1.0.14] - 2026-12-22
 
 - Add an opt-in Use Depth Attachment setting on OutlineFeature to avoid requesting a camera depth copy for single-sample Visible outlines after transparents.

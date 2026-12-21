@@ -13,12 +13,14 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
         float mask=LOAD_TEXTURE2D(_OutlineSeedSource,pixel).r;
         return float4(mask>.5 ? center : float2(-1,-1),0,1);
     }
-    float2 NearestSeed(int2 local) {
+    // Interior pixels have a complete 3x3 neighbourhood. Specialize both
+    // paths so only boundary pixels need a range check at every texture load.
+    float2 NearestAt(int2 local,bool interior) {
         int2 pixel=local+int2(_OutlineSeedWindow.xy);
         float2 best=float2(-1,-1); float distance=1e30;
         [unroll] for (int y=-1;y<=1;++y) [unroll] for (int x=-1;x<=1;++x) {
             int2 p=local+int2(x,y)*(int)_OutlineJump;
-            if (all(p>=0) && all(p<int2(_OutlineSeedWindow.zw))) {
+            if (interior || (all(p>=0) && all(p<int2(_OutlineSeedWindow.zw)))) {
                 float2 seed=LOAD_TEXTURE2D(_OutlineSeedSource,p).rg;
                 float2 delta=seed*_OutlineSeedSize.xy-(float2(pixel)+.5);
                 float d=dot(delta,delta);
@@ -26,6 +28,12 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
             }
         }
         return best;
+    }
+    float2 NearestSeed(int2 local) {
+        int stride=(int)_OutlineJump;
+        UNITY_BRANCH if(all(local>=stride) && all(local+stride<int2(_OutlineSeedWindow.zw)))
+            return NearestAt(local,true);
+        return NearestAt(local,false);
     }
     float4 Jump(Varyings input):SV_Target { return float4(NearestSeed(int2(input.positionCS.xy)),0,1); }
     // Only the final refinement writes offsets. All seed comparisons, including
@@ -46,14 +54,13 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
         // in red, so its maximum red byte is 254. Both formats clear to white.
         return fromDepth ? value<1.0 : value>.5;
     }
-    float4 FirstJump(Varyings input,bool fromDepth) {
-        int2 pixel=int2(input.positionCS.xy)+int2(_OutlineSeedWindow.xy);
-        if(HasSeed(pixel,fromDepth))
-            return float4((float2(pixel)+.5)*_OutlineSeedSize.zw,0,1);
+    // The first jump reads full-size coverage, so test the work bounds here.
+    // FirstJump already checked the center and returned for a covered pixel.
+    float4 SearchFirst(int2 pixel,bool fromDepth,bool interior) {
         float2 best=float2(-1,-1);float distance=1e30;
         [unroll] for(int y=-1;y<=1;++y) [unroll] for(int x=-1;x<=1;++x) {
             int2 p=pixel+int2(x,y)*(int)_OutlineJump;
-            if(all(p>=int2(_OutlineSeedWork.xy)) && all(p<int2(_OutlineSeedWork.zw))) {
+            if ((x!=0 || y!=0) && (interior || (all(p>=int2(_OutlineSeedWork.xy)) && all(p<int2(_OutlineSeedWork.zw))))) {
                 bool covered=HasSeed(p,fromDepth);
                 float2 seed=(float2(p)+.5)*_OutlineSeedSize.zw;
                 float2 delta=seed*_OutlineSeedSize.xy-(float2(pixel)+.5);
@@ -62,6 +69,15 @@ Shader "Hidden/RiseOn/Outline/DepthJfa" {
             }
         }
         return float4(best,0,1);
+    }
+    float4 FirstJump(Varyings input,bool fromDepth) {
+        int2 pixel=int2(input.positionCS.xy)+int2(_OutlineSeedWindow.xy);
+        UNITY_BRANCH if(HasSeed(pixel,fromDepth))
+            return float4((float2(pixel)+.5)*_OutlineSeedSize.zw,0,1);
+        int stride=(int)_OutlineJump;
+        UNITY_BRANCH if(all(pixel-stride>=int2(_OutlineSeedWork.xy)) && all(pixel+stride<int2(_OutlineSeedWork.zw)))
+            return SearchFirst(pixel,fromDepth,true);
+        return SearchFirst(pixel,fromDepth,false);
     }
     float4 SeedFirstJump(Varyings input):SV_Target { return FirstJump(input,false); }
     float4 DepthFirstJump(Varyings input):SV_Target { return FirstJump(input,true); }

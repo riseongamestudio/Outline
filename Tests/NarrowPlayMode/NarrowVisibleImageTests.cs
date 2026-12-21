@@ -211,8 +211,11 @@ namespace RiseOn.Outline.RenderTests {
             target.transform.rotation = Quaternion.Euler(17, 11, 23);
             blocker.transform.localScale = new Vector3(.15f, 1.5f, .3f);
             var pose = 0;
-            foreach (var radius in new[] { 4.01f, 4.32f, 6.5f, 6.51f, 8f }) {
-                target.transform.position = new Vector3(pose % 2 == 0 ? .75f : -.75f, .25f * (pose - 2), 0);
+            // Exercise both the interior and partially clipped corner neighbourhoods.
+            foreach (var radius in new[] { 4.01f, 4.32f, 6.5f, 6.51f, 8f, 4.32f, 6.5f, 4.32f, 8f }) {
+                target.transform.position = pose < 5
+                    ? new Vector3(pose % 2 == 0 ? .75f : -.75f, .25f * (pose - 2), 0)
+                    : new Vector3(pose % 2 == 0 ? 2.85f : -2.85f, pose < 7 ? 2.8f : -2.8f, 0);
                 blocker.transform.position = target.transform.position + new Vector3(.2f, 0, -2);
                 group.Width = 3;
                 yield return null; // A first-frame narrow mask may have no allocated field.
@@ -226,6 +229,7 @@ namespace RiseOn.Outline.RenderTests {
                 blocker.transform.position += new Vector3(.14f, .06f, 0);
                 yield return null; yield return null;
                 var cached = Read("offsets-hit-" + pose);
+                if (pose >= 5) Assert.IsTrue(Array.Exists(cached, pixel => pixel.r > 70 && pixel.b > 150), "Clipped rim must remain visible.");
                 group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false;
                 yield return null; yield return null;
                 Equal(cached, Read("offsets-full-" + pose), "offsets-full-" + pose);
