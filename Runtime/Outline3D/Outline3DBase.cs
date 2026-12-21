@@ -23,6 +23,24 @@ namespace RiseOn.Outline {
         public ulong ExplicitRevision { get; set; }
         private readonly OutlineTargets<Renderer> members = new(value => value is MeshRenderer);
         private readonly HashSet<string> reported = new();
+        // Only temporary input buffers are reused. Snapshot results remain caller-owned and
+        // immutable by later calls, including another camera or an in-flight RenderGraph.
+        // A source may reenter Snapshot; each active call leases separate scratch state.
+        private readonly Stack<SnapshotScratch> snapshotScratch = new();
+        private sealed class SnapshotScratch {
+            internal readonly List<IOutline3DSource> Sources = new();
+            internal readonly List<MeshRenderer> Renderers = new();
+            internal readonly List<Outline3DElement> Elements = new();
+            internal readonly HashSet<Renderer> Represented = new();
+            internal void Clear() {
+                Sources.Clear(); Renderers.Clear(); Elements.Clear(); Represented.Clear();
+            }
+        }
+        private SnapshotScratch RentSnapshotScratch() => snapshotScratch.Count > 0 ? snapshotScratch.Pop() : new SnapshotScratch();
+        private void ReturnSnapshotScratch(SnapshotScratch scratch) {
+            scratch.Clear();
+            if (!disposed) snapshotScratch.Push(scratch);
+        }
         private bool disposed;
         private int heartbeat;
         private protected abstract IEnumerable<Renderer> DefaultTargets { get; }
@@ -67,7 +85,7 @@ namespace RiseOn.Outline {
         protected virtual void OnDestroy() { Dispose(); }
         public virtual void Dispose() {
             if (disposed) return;
-            disposed = true; members.Clear(); Outline3DRegistry.Remove(this); Released?.Invoke(); enabled = false;
+            disposed = true; members.Clear(); snapshotScratch.Clear(); Outline3DRegistry.Remove(this); Released?.Invoke(); enabled = false;
         }
         protected virtual void LateUpdate() {
             if (members.Scan(DefaultTargets)) ++Revision;
@@ -79,20 +97,21 @@ namespace RiseOn.Outline {
         private void Reset() { Invalidate(); }
 #endif
 
-        private HashSet<Renderer> CollectRepresented(List<IOutline3DSource> activeSources = null) {
-            HashSet<Renderer> represented = null;
+        private HashSet<Renderer> CollectRepresented(SnapshotScratch scratch, bool captureInputs) {
+            // Represents is only used to suppress direct renderer duplicates. Source-only
+            // groups still collect every active source without walking its renderer roster.
+            var collectRepresented = members.Configured.Count > 0;
             foreach (var source in Sources) {
                 if (source is Behaviour behaviour && !behaviour.isActiveAndEnabled) continue;
-                activeSources?.Add(source);
+                if (captureInputs) scratch.Sources.Add(source);
+                if (!collectRepresented) continue;
                 var renderers = source.Represents;
                 if (renderers == null) continue;
                 foreach (var renderer in renderers) {
-                    if (!OutlineTargets<Renderer>.IsLiveTarget(renderer)) continue;
-                    represented ??= new HashSet<Renderer>();
-                    represented.Add(renderer);
+                    if (OutlineTargets<Renderer>.IsLiveTarget(renderer)) scratch.Represented.Add(renderer);
                 }
             }
-            return represented;
+            return collectRepresented ? scratch.Represented : null;
         }
 
         private bool IsRepresented(Renderer renderer, HashSet<Renderer> represented) {
@@ -101,13 +120,19 @@ namespace RiseOn.Outline {
             return true;
         }
 
-        private bool ResolveInputs(List<IOutline3DSource> activeSources = null, List<MeshRenderer> activeRenderers = null) {
+        private bool ResolveInputs() {
+            var scratch = RentSnapshotScratch();
+            try { return ResolveInputs(scratch, false); }
+            finally { ReturnSnapshotScratch(scratch); }
+        }
+
+        private bool ResolveInputs(SnapshotScratch scratch, bool captureInputs) {
             if (!HasInput) {
                 Report(OutlineStatus.NoTargets, "The member set is empty.");
                 return false;
             }
 
-            var represented = CollectRepresented(activeSources);
+            var represented = CollectRepresented(scratch, captureInputs);
             var hasMesh = false;
             var hasUnsupported = false;
             var hasInvalid = false;
@@ -121,7 +146,7 @@ namespace RiseOn.Outline {
                 if (!OutlineTargets<Renderer>.Active(target)) continue;
                 if (target is MeshRenderer mesh) {
                     hasMesh = true;
-                    activeRenderers?.Add(mesh);
+                    if (captureInputs) scratch.Renderers.Add(mesh);
                 } else hasUnsupported = true;
             }
 
@@ -146,48 +171,50 @@ namespace RiseOn.Outline {
         internal bool Accepts(Camera camera) { return isActiveAndEnabled && (targetCamera == null || targetCamera == camera); }
 
         // Snapshot each draw; no renderer, provider or material belongs to another owner.
-        internal List<Outline3DElement> Snapshot(Camera camera, out Bounds? bounds, out ulong sourceRevision) {
+        internal List<Outline3DElement> Snapshot(Camera camera, out Bounds? bounds, out ulong sourceRevision, List<Outline3DElement> destination = null) {
             if (members.Scan(DefaultTargets)) ++Revision;
             Status = OutlineStatus.Pending;
-            var result = new List<Outline3DElement>();
+            var result = destination ?? new List<Outline3DElement>();
+            result.Clear();
             sourceRevision = 0;
             bounds = null;
-            var activeSources = new List<IOutline3DSource>();
-            var activeRenderers = new List<MeshRenderer>();
-            if (!ResolveInputs(activeSources, activeRenderers)) return result;
-            var uncertain = false;
-            var sourceElements = new List<Outline3DElement>();
-            foreach (var source in activeSources) {
-                sourceElements.Clear();
-                source.GetSnapshot(sourceElements, out var revision, out var sourceBounds);
-                foreach (var element in sourceElements) if (element.Layer >= 0 && element.Layer < 32 && (camera.cullingMask & (1 << element.Layer)) != 0) result.Add(element);
-                sourceRevision = unchecked(sourceRevision * 397 ^ (uint)RuntimeHelpers.GetHashCode(source));
-                sourceRevision = unchecked(sourceRevision * 397 ^ revision);
-                if (sourceElements.Count > 0) {
-                    if (sourceBounds.HasValue) Encapsulate(ref bounds, sourceBounds.Value); else uncertain = true;
-                }
-            }
-            foreach (var target in activeRenderers) {
-                if ((camera.cullingMask & (1 << target.gameObject.layer)) == 0 || target.shadowCastingMode is ShadowCastingMode.ShadowsOnly) continue;
-                if (target.isPartOfStaticBatch || target.GetComponentInParent<LODGroup>() != null) {
-                    Report(OutlineStatus.Unsupported,"Static batches and LODGroup targets require an explicit mesh source in v1."); continue;
-                }
-                var mesh = target.GetComponent<MeshFilter>()?.sharedMesh;
-                if (mesh == null) continue;
-                var materials = target.sharedMaterials;
-                for (var i = 0; i < mesh.subMeshCount; ++i) {
-                    var material = i < materials.Length ? materials[i] : null;
-                    if (material != null && material.renderQueue > 2500) {
-                        Report(OutlineStatus.Unsupported, "Alpha-blended 3D targets are unsupported; use opaque or alpha-clip."); continue;
+            var scratch = RentSnapshotScratch();
+            try {
+                if (!ResolveInputs(scratch, true)) return result;
+                var uncertain = false;
+                var sourceElements = scratch.Elements;
+                foreach (var source in scratch.Sources) {
+                    sourceElements.Clear();
+                    source.GetSnapshot(sourceElements, out var revision, out var sourceBounds);
+                    foreach (var element in sourceElements) if (element.Layer >= 0 && element.Layer < 32 && (camera.cullingMask & (1 << element.Layer)) != 0) result.Add(element);
+                    sourceRevision = unchecked(sourceRevision * 397 ^ (uint)RuntimeHelpers.GetHashCode(source));
+                    sourceRevision = unchecked(sourceRevision * 397 ^ revision);
+                    if (sourceElements.Count > 0) {
+                        if (sourceBounds.HasValue) Encapsulate(ref bounds, sourceBounds.Value); else uncertain = true;
                     }
-                    OutlineCoverage.Read(target, material, i, .5f, false, out var texture, out var st, out var cutoff, out var alpha, out var cull);
-                    result.Add(new Outline3DElement(mesh, i, target.localToWorldMatrix, texture, cutoff, st, alpha, cull, target.gameObject.layer));
                 }
-                Encapsulate(ref bounds, target.bounds);
-            }
-            result.RemoveAll(element => element.Mesh == null || element.SubmeshIndex < 0 || element.SubmeshIndex >= element.Mesh.subMeshCount);
-            if (uncertain) bounds = null;
-            return result;
+                foreach (var target in scratch.Renderers) {
+                    if ((camera.cullingMask & (1 << target.gameObject.layer)) == 0 || target.shadowCastingMode is ShadowCastingMode.ShadowsOnly) continue;
+                    if (target.isPartOfStaticBatch || target.GetComponentInParent<LODGroup>() != null) {
+                        Report(OutlineStatus.Unsupported,"Static batches and LODGroup targets require an explicit mesh source in v1."); continue;
+                    }
+                    var mesh = target.GetComponent<MeshFilter>()?.sharedMesh;
+                    if (mesh == null) continue;
+                    var materials = target.sharedMaterials;
+                    for (var i = 0; i < mesh.subMeshCount; ++i) {
+                        var material = i < materials.Length ? materials[i] : null;
+                        if (material != null && material.renderQueue > 2500) {
+                            Report(OutlineStatus.Unsupported, "Alpha-blended 3D targets are unsupported; use opaque or alpha-clip."); continue;
+                        }
+                        OutlineCoverage.Read(target, material, i, .5f, false, out var texture, out var st, out var cutoff, out var alpha, out var cull);
+                        result.Add(new Outline3DElement(mesh, i, target.localToWorldMatrix, texture, cutoff, st, alpha, cull, target.gameObject.layer));
+                    }
+                    Encapsulate(ref bounds, target.bounds);
+                }
+                result.RemoveAll(element => element.Mesh == null || element.SubmeshIndex < 0 || element.SubmeshIndex >= element.Mesh.subMeshCount);
+                if (uncertain) bounds = null;
+                return result;
+            } finally { ReturnSnapshotScratch(scratch); }
         }
 
         private static void Encapsulate(ref Bounds? current, Bounds next) {

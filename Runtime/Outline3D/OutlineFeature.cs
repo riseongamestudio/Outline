@@ -158,6 +158,10 @@ namespace RiseOn.Outline {
             if (!OutlineRenderingLifetime.IsTrusted) { Report(camera, "Outline3D could not observe its enclosing rendering lifetime. Reload the application/domain to establish early tracking."); return; }
             var any = false; var needsDepth = false;
             foreach (var group in Outline3DRegistry.Groups) if (group != null && group.Accepts(camera) && group.HasInput) {
+                if (group.Width <= 0 || group.Alpha <= 0) {
+                    group.Report(OutlineStatus.NotVisible, "Width or alpha is zero.");
+                    continue;
+                }
                 any = true; needsDepth |= group.Visibility is OutlineVisibility.Visible;
             }
             if (!any) return;
@@ -192,10 +196,10 @@ namespace RiseOn.Outline {
                 internal MaskKey(Matrix4x4 viewProjection, Outline3DBase owner, ulong sourceRevision, List<Outline3DElement> elements) {
                     this.viewProjection = viewProjection; groupRevision = owner.Revision; this.sourceRevision = sourceRevision; explicitRevision = owner.ExplicitRevision; mode = owner.CacheMode; this.elements = elements;
                 }
-                internal bool Matches(MaskKey other) {
-                    if (other == null || !viewProjection.Equals(other.viewProjection) || groupRevision != other.groupRevision || sourceRevision != other.sourceRevision || explicitRevision != other.explicitRevision || mode != other.mode || elements.Count != other.elements.Count) return false;
+                internal bool Matches(Matrix4x4 projection, Outline3DBase owner, ulong revision, List<Outline3DElement> current) {
+                    if (!viewProjection.Equals(projection) || groupRevision != owner.Revision || sourceRevision != revision || explicitRevision != owner.ExplicitRevision || mode != owner.CacheMode || elements.Count != current.Count) return false;
                     for (var i = 0; i < elements.Count; ++i) {
-                        var a = elements[i]; var b = other.elements[i];
+                        var a = elements[i]; var b = current[i];
                         if (a.Mesh != b.Mesh || a.SubmeshIndex != b.SubmeshIndex || !a.Matrix.Equals(b.Matrix) || a.AlphaTexture != b.AlphaTexture || !a.Cutoff.Equals(b.Cutoff) || !a.Alpha.Equals(b.Alpha) || a.Cull != b.Cull || a.Layer != b.Layer || !a.TextureTransform.Equals(b.TextureTransform)) return false;
                     }
                     return true;
@@ -257,13 +261,15 @@ namespace RiseOn.Outline {
                 caches.Remove(key); cache.Detach(); Retire(cache.storage);
             }
             internal void Prune() {
-                var expired = new List<(Camera, Outline3DBase)>();
+                if (caches.Count == 0) return;
+                using var lease = UnityEngine.Pool.ListPool<(Camera, Outline3DBase)>.Get(out var expired);
                 foreach (var pair in caches) if (pair.Key.Item1 == null || pair.Key.Item2 == null || !pair.Key.Item2.isActiveAndEnabled || pair.Key.Item2.CacheMode is OutlineCacheMode.EveryRender || pair.Key.Item2.Camera != null && pair.Key.Item2.Camera != pair.Key.Item1) expired.Add(pair.Key);
                 foreach (var key in expired) ReleaseOwner(key, caches[key]);
             }
             private readonly Material[] masks;
             private readonly Material composite;
             private readonly Material jfa;
+            private static readonly int seedWindowId = Shader.PropertyToID("_OutlineSeedWindow");
             private static readonly int seedSourceId = Shader.PropertyToID("_OutlineSeedSource");
             private static readonly int seedsId = Shader.PropertyToID("_OutlineSeeds");
             private static readonly int seedSizeId = Shader.PropertyToID("_OutlineSeedSize");
@@ -295,7 +301,7 @@ namespace RiseOn.Outline {
                 internal bool fieldExecuted, wide, separable, always, backbuffer, outputFlipped, coverageBound;
                 internal int width, height, msaa, seedPasses, jumpPasses;
                 internal float radius;
-                internal Rect output, work;
+                internal Rect output, work, seedWindow;
                 internal GraphicsFormat maskFormat, depthFormat, fieldFormat;
                 internal void MaskComplete() {
                     if (storage == null) return;
@@ -343,11 +349,13 @@ namespace RiseOn.Outline {
                 var width = descriptor.width; var height = descriptor.height;
                 if (width <= 0 || height <= 0) return;
                 var viewProjection = GL.GetGPUProjectionMatrix(cameraData.GetProjectionMatrix(), true) * cameraData.GetViewMatrix();
-                var groups = new List<Outline3DBase>(Outline3DRegistry.Groups);
+                using var groupLease = UnityEngine.Pool.ListPool<Outline3DBase>.Get(out var groups);
+                groups.AddRange(Outline3DRegistry.Groups);
                 groups.Sort((a, b) => a.Priority != b.Priority ? a.Priority.CompareTo(b.Priority) : IdentityTieBreak(a).CompareTo(IdentityTieBreak(b)));
                 foreach (var group in groups) {
                     if (group == null || !group.Accepts(camera)) continue;
-                    var elements = group.Snapshot(camera, out var bounds, out var revision);
+                    using var elementLease = UnityEngine.Pool.ListPool<Outline3DElement>.Get(out var snapshot);
+                    var elements = group.Snapshot(camera, out var bounds, out var revision, snapshot);
                     if (group.Status is OutlineStatus.Unsupported or OutlineStatus.NoTargets) continue;
                     if (elements.Count == 0) { group.Report(OutlineStatus.NotVisible, "No active mesh/submesh instances."); continue; }
                     if (group.Width <= 0 || group.Alpha <= 0) { group.Report(OutlineStatus.NotVisible, "Width or alpha is zero."); continue; }
@@ -376,7 +384,12 @@ namespace RiseOn.Outline {
                     // An occupancy-only bound needs one byte, not a full float (or
                     // a 16-byte RGBA fallback) for every camera pixel and group.
                     var coverageBound = cached && !always && !wide && radius <= 4 && composite.passCount >= 5 && Supports(GraphicsFormat.R8_UNorm);
-                    var fieldFormat = cached ? always ? coverageFormat : wide ? seedFormat : coverageBound ? GraphicsFormat.R8_UNorm : GraphicsFormat.None : GraphicsFormat.None;
+                    // Keep the final seed displacement only. Beyond +/-7 the rim is empty
+                    // even at radius 6.5. Intermediates retain full precision for tie breaks.
+                    var packedOffsets = cached && !always && wide && radius <= 6.5f && format == GraphicsFormat.R8_UNorm &&
+                        width <= 16384 && height <= 16384 && jfa.passCount >= 6 && composite.passCount >= 7;
+                    var fieldFormat = coverageBound || packedOffsets ? GraphicsFormat.R8_UNorm :
+                        !cached ? GraphicsFormat.None : always ? coverageFormat : wide ? seedFormat : GraphicsFormat.None;
                     // Beyond six texels every candidate has zero coverage for radius <= 6.5.
                     // Live-depth groups still need seed coordinates for occlusion tests.
                     var separable = always && wide && radius <= 6.5f && jfa.passCount >= 4 && coverageFormat != GraphicsFormat.None;
@@ -384,7 +397,7 @@ namespace RiseOn.Outline {
                     if (output.width <= 0 || output.height <= 0) { group.Report(OutlineStatus.NotVisible, "The conservative output region is empty."); continue; }
                     var work = OutlineRoi.Expand(output, separable ? 6 : wide ? OutlineRoi.JumpHalo(radius, width, height) : Mathf.CeilToInt(radius + .5f), width, height);
                     var layout = new Layout(width, height, descriptor.msaaSamples, format, sampledDepthFormat, depthFormat, fieldFormat, descriptor.graphicsFormat);
-                    var record = new Record { owner = group, cameraId = camera.GetEntityId(), maskKey = new MaskKey(viewProjection, group, revision, elements), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = format, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
+                    var record = new Record { owner = group, cameraId = camera.GetEntityId(), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = format, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
                     var redraw = true; var rebuild = fieldFormat != GraphicsFormat.None;
                     if (cached) {
                         var key = (camera, group);
@@ -394,7 +407,7 @@ namespace RiseOn.Outline {
                         }
                         var storage = cache.storage;
                         if (storage == null || !storage.layout.Equals(layout) || !storage.IsCreated) { Retire(storage); storage = cache.storage = new Storage(layout, always || coverageBound, coverageBound); }
-                        redraw = !storage.maskValid || !storage.maskKey.Matches(record.maskKey);
+                        redraw = !storage.maskValid || !storage.maskKey.Matches(viewProjection, group, revision, elements);
                         record.generation = redraw ? ++generation : storage.generation;
                         record.fieldKey = new FieldKey(record.generation, layout, radius, wide, always, output, work);
                         rebuild = fieldFormat != GraphicsFormat.None && (!coverageBound || !redraw) && (!storage.fieldValid || !storage.fieldKey.Equals(record.fieldKey));
@@ -408,10 +421,16 @@ namespace RiseOn.Outline {
                         if (rebuild) storage.fieldValid = false;
                         record.storage = storage; Use(storage);
                     }
+                    // Graph execution may outlive this recording and its pooled input.
+                    // Only a submitted mask needs its own immutable element list.
+                    if (redraw) {
+                        elements = new List<Outline3DElement>(snapshot);
+                        record.maskKey = new MaskKey(viewProjection, group, revision, elements);
+                    } else record.maskKey = record.storage.maskKey;
                     // Avoid an additional disk resolve for continuously moving groups.
                     // Only a silhouette actually reused from a prior render earns the bound.
                     record.coverageBound = coverageBound && !redraw;
-                    if (record.coverageBound) record.storage.AllocateField(true);
+                    if (record.coverageBound || packedOffsets) record.storage.AllocateField(record.coverageBound);
                     var targetMask = cached ? graph.ImportTexture(record.storage.mask) : graph.CreateTexture(Description(width, height, format, "Outline3D mask"));
                     var targetDepth = always ? default : cached ? graph.ImportTexture(record.storage.depth) : graph.CreateTexture(Description(width, height, sampledDepthFormat, "Outline3D sampleable target depth"));
                     var field = fieldFormat == GraphicsFormat.None || record.storage.field == null ? default : graph.ImportTexture(record.storage.field);
@@ -459,7 +478,8 @@ namespace RiseOn.Outline {
                     } else if (wide) {
                         if (!always && cached && !rebuild) seeds = field;
                         else if (!always || !field.IsValid() || rebuild) {
-                            var seedDesc = Description(width, height, seedFormat, "Outline3D seeds");
+                            record.seedWindow = packedOffsets ? SeedWindow(work, width, height) : new Rect(0, 0, width, height);
+                            var seedDesc = Description((int)record.seedWindow.width, (int)record.seedWindow.height, seedFormat, "Outline3D seeds");
                             var firstJump = OutlineRoi.FirstJump(radius, width, height);
                             seeds = graph.CreateTexture(seedDesc);
                             var fusedFirst = !always && jfa.passCount >= 5;
@@ -468,7 +488,7 @@ namespace RiseOn.Outline {
                                 var destination = graph.CreateTexture(seedDesc); RecordSeed(graph, seeds, destination, record, jump, 1, false); seeds = destination;
                             }
                             var refined = !always && field.IsValid() ? field : graph.CreateTexture(seedDesc);
-                            RecordSeed(graph, seeds, refined, record, 1, 1, !always && field.IsValid()); seeds = refined;
+                            RecordSeed(graph, seeds, refined, record, 1, packedOffsets ? 5 : 1, !always && field.IsValid()); seeds = refined;
                         }
                     }
                     if ((always && !separable || record.coverageBound) && field.IsValid() && rebuild) RecordComposite(graph, targetMask, default, default, seeds, default, field, record, Color.white, packedDepth, record.coverageBound ? 4 : 1, "Outline3D Coverage Resolve", resolveTiming);
@@ -481,9 +501,20 @@ namespace RiseOn.Outline {
                         var useSeeds = wide && composite.passCount >= 6;
                         RecordComposite(graph, useSeeds ? default : targetMask, targetDepth, resources.cameraDepthTexture, seeds,
                             record.coverageBound ? field : default, resources.activeColorTexture, record, group.Color, packedDepth,
-                            useSeeds ? 5 : 0, wide ? "Outline3D JFA Depth Composite" : "Outline3D Disk Depth Composite", compositeTiming);
+                            packedOffsets ? 6 : useSeeds ? 5 : 0, wide ? "Outline3D JFA Depth Composite" : "Outline3D Disk Depth Composite", compositeTiming);
                     }
                 }
+            }
+            // Bucket transient sizes so moving bounds do not create a new pool entry
+            // per pixel. Symmetric Y trimming preserves both scissor and shader origins.
+            private static Rect SeedWindow(Rect work, int width, int height) {
+                // At most four sizes per axis per camera resolution.
+                var bucket = Mathf.CeilToInt(width / 4f);
+                var w = Mathf.Min(width, Mathf.CeilToInt(work.width / bucket) * bucket);
+                var x = Mathf.Min(work.xMin, width - w);
+                var trim = Mathf.CeilToInt(height / 8f);
+                var y = Mathf.FloorToInt(Mathf.Min(work.yMin, height - work.yMax) / trim) * trim;
+                return new Rect(x, y, w, height - 2 * y);
             }
             private static TextureDesc Description(int width, int height, GraphicsFormat format, string name) => new(width, height) { colorFormat = format, depthBufferBits = DepthBits.None, msaaSamples = MSAASamples.None, filterMode = FilterMode.Point, name = name };
             private void RecordDistance(RenderGraph graph, TextureHandle source, TextureHandle destination, Record record, bool vertical) {
@@ -511,12 +542,16 @@ namespace RiseOn.Outline {
                 builder.UseTexture(source, AccessFlags.Read); builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll); builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (SeedData draw, RasterGraphContext context) => {
                     // Every sampled texel outside the written work region is an explicit invalid seed.
-                    context.cmd.ClearRenderTarget(RTClearFlags.Color, new Color(-1, -1, 0, 0), 1, 0);
+                    context.cmd.ClearRenderTarget(RTClearFlags.Color, draw.pass == 5 ? Color.clear : new Color(-1, -1, 0, 0), 1, 0);
                     var properties = context.renderGraphPool.GetTempMaterialPropertyBlock(); properties.SetVector(seedSizeId, draw.size); properties.SetFloat(jumpId, draw.step);
+                    var window = draw.record.seedWindow;
+                    properties.SetVector(seedWindowId, new Vector4(window.x, window.y, window.width, window.height));
                     properties.SetVector(seedWorkId, new Vector4(draw.work.xMin, draw.work.yMin, draw.work.xMax, draw.work.yMax));
                     // Resolve the private graph texture only while this raster callback owns its read dependency.
                     properties.SetTexture(seedSourceId, (Texture)draw.source);
-                    context.cmd.EnableScissorRect(draw.work); context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.pass, MeshTopology.Triangles, 3, 1, properties); context.cmd.DisableScissorRect();
+                    var scissor = draw.work;
+                    if (!draw.final) scissor.position -= window.position;
+                    context.cmd.EnableScissorRect(scissor); context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.pass, MeshTopology.Triangles, 3, 1, properties); context.cmd.DisableScissorRect();
                     if (draw.pass == 0) ++draw.record.seedPasses; else ++draw.record.jumpPasses;
                     if (draw.final) draw.record.FieldComplete();
                 });

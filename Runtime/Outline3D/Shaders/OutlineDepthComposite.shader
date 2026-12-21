@@ -78,16 +78,28 @@ Shader "Hidden/RiseOn/Outline/DepthComposite" {
     }
     // Wide JFA keeps the exact existing nearest seed and live depth semantics.
     // Reject empty/covered/out-of-radius destinations before any depth texture read.
-    float4 FragWideVisible(Varyings input):SV_Target {
-        float2 q=SAMPLE_TEXTURE2D_LOD(_OutlineSeeds,sampler_OutlinePointClamp,input.uv,0).rg;
-        if(q.x<0) return 0;
-        if(all(int2(q*_OutlineSize.xy)==int2(input.uv*_OutlineSize.xy))) return 0;
-        float distance=length((q-input.uv)*_OutlineSize.xy);
+    float4 WideRim(Varyings input,float2 q) {
+        precise float2 delta=q-input.uv;
+        float distance=length(delta*_OutlineSize.xy);
         float alpha=saturate(_OutlineStyle.x+.5-distance);
         if(alpha<=0) return 0;
         float seed=Target(q);
         if(seed>Scene(input.uv)+_OutlineStyle.y || seed>Scene(q)+_OutlineStyle.y) return 0;
         return float4(_OutlineColor.rgb,_OutlineColor.a*alpha);
+    }
+    float4 FragWideVisible(Varyings input):SV_Target {
+        float2 q=SAMPLE_TEXTURE2D_LOD(_OutlineSeeds,sampler_OutlinePointClamp,input.uv,0).rg;
+        if(q.x<0) return 0;
+        if(all(int2(q*_OutlineSize.xy)==int2(input.uv*_OutlineSize.xy))) return 0;
+        return WideRim(input,q);
+    }
+    float4 FragPackedVisible(Varyings input):SV_Target {
+        uint code=uint(round(SAMPLE_TEXTURE2D_LOD(_OutlineSeeds,sampler_OutlinePointClamp,input.uv,0).r*255.0));
+        UNITY_BRANCH if(code==0) return 0;
+        int2 delta=int2(code&15u,code>>4)-8;
+        // Recreate the precise pixel-center UV used by SeedFirstJump, including Y flip.
+        int2 pixel=int2(input.uv*_OutlineSize.xy)+delta;
+        return WideRim(input,(float2(pixel)+.5)*_OutlineSize.zw);
     }
     // No scene or target depth is sampled by any coverage-only entry point.
     float CoverageAlpha(float2 uv) {
@@ -182,6 +194,15 @@ Shader "Hidden/RiseOn/Outline/DepthComposite" {
             #pragma vertex Vert
             #pragma fragment FragWideVisible
             #pragma target 3.0
+            ENDHLSL
+        }
+        Pass {
+            Name "PackedSeedDepthComposite"
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragPackedVisible
+            #pragma target 3.5
             ENDHLSL
         }
     }

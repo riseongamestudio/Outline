@@ -194,6 +194,43 @@ namespace RiseOn.Outline.RenderTests {
             Assert.IsTrue(direct.MaskRebuilt && !direct.FieldHit);
             Equal(changed, Read("portrait-wide-reference"), "portrait-wide-moved");
         }
+        [UnityTest] public IEnumerator CachedOffsetsMatchFullSeedsAcrossWidthChangesAndOffCenterOcclusion() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            var blocker = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            var renderer = target.GetComponent<Renderer>();
+            renderer.sharedMaterial = blocker.GetComponent<Renderer>().sharedMaterial =
+                Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = Color.blue });
+            var group = Go("Cached offsets").AddComponent<Outline3DGroup>();
+            group.Camera = camera; group.SetTargets(new[] { renderer });
+            group.Color = new Color(.8f, .3f, .9f, .47f);
+            group.ConservativeRoi = true; group.CacheMode = OutlineCacheMode.Static;
+            target.transform.localScale = new Vector3(.55f, .75f, .4f);
+            target.transform.rotation = Quaternion.Euler(17, 11, 23);
+            blocker.transform.localScale = new Vector3(.15f, 1.5f, .3f);
+            var pose = 0;
+            foreach (var radius in new[] { 4.01f, 4.32f, 6.5f, 6.51f, 8f }) {
+                target.transform.position = new Vector3(pose % 2 == 0 ? .75f : -.75f, .25f * (pose - 2), 0);
+                blocker.transform.position = target.transform.position + new Vector3(.2f, 0, -2);
+                group.Width = 3;
+                yield return null; // A first-frame narrow mask may have no allocated field.
+                group.Width = radius;
+                yield return null; yield return null;
+                Assert.IsTrue(group.TryGetRenderDiagnostics(out var stats), group.Reason);
+                Assert.IsTrue(stats.FieldHit && stats.Wide && stats.UsesSceneDepth);
+                if (stats.MaskFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.R8_UNorm)
+                    Assert.AreEqual(radius <= 6.5f ? UnityEngine.Experimental.Rendering.GraphicsFormat.R8_UNorm :
+                        UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32_SFloat, stats.FieldFormat);
+                blocker.transform.position += new Vector3(.14f, .06f, 0);
+                yield return null; yield return null;
+                var cached = Read("offsets-hit-" + pose);
+                group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false;
+                yield return null; yield return null;
+                Equal(cached, Read("offsets-full-" + pose), "offsets-full-" + pose);
+                group.CacheMode = OutlineCacheMode.Static; group.ConservativeRoi = true;
+                ++pose;
+            }
+        }
         [UnityTest] public IEnumerator VisibleDepthBindingStaysLocalAcrossCacheHitsAndModeChanges() {
             if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
             var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));

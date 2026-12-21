@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.0.12] - 2026-12-22
+
+- Store the final nearest-seed offset at one byte per pixel for supported cached Visible radii above 4 and up to 6.5 pixels. Keep jump comparisons in full precision and evaluate live depth on each render.
+- Limit temporary jump textures to a padded region for these cached outlines. Retain the original pixel grid, width and occlusion.
+- Reuse snapshot and recording buffers. Skip duplicate-renderer scans for groups with only explicit sources, and skip depth requests from zero-width or transparent groups.
+
 ## [1.0.11] - 2026-12-21
 
 - Bind live scene depth per draw, reuse Render Graph property blocks and discard previous attachment contents only on fully cleared passes.
