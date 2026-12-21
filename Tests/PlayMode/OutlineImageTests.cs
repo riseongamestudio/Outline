@@ -866,7 +866,7 @@ namespace RiseOn.Outline.RenderTests {
                 try {
                     // The later group's mask, JFA, resolve and composite are all recorded before the first callback fires.
                     first.Invalidate(); later.Invalidate();
-                    yield return new WaitForEndOfFrame();
+                    yield return null; // The next update follows the completed render context, including in batch mode.
                     Assert.IsTrue(changed && laterObserved, "Both ordered callbacks must execute in the affected frame.");
                     Equal(reference, Read("material-lifetime-mutated-" + recreate), "recorded-material-generation-" + recreate);
                     foreach (var handle in handles) Assert.IsNull(handle.rt, "The old context has now ended and retired handles must be released.");
@@ -913,7 +913,7 @@ namespace RiseOn.Outline.RenderTests {
             };
             RenderPipelineManager.beginContextRendering += begin; RenderPipelineManager.endCameraRendering += endCamera; RenderPipelineManager.endContextRendering += end;
             try {
-                yield return new WaitForEndOfFrame();
+                yield return null; // The next update follows the completed render context, including in batch mode.
                 Assert.IsTrue(createdInside && retiredInside && rootEnded, "Actual begin, pass creation, rendering, retirement and real end must all execute.");
                 Assert.AreEqual(0, observedDepth);
                 File.WriteAllLines(Path.Combine(Folder, "real-context-rendering-lifetime.txt"), ordering);
