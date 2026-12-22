@@ -177,7 +177,7 @@ namespace RiseOn.Outline {
                 cmd.Clear();
                 mask.Record(cmd, source, worldToLocal, frame, cutoff);
                 flood.Seed(cmd, mask, frame);
-                RecordSteps(immediate ? stepCount : StepsPerFrame());
+                RecordSteps(immediate ? stepCount : StepsPerFrame(stepCount));
 
                 return true;
             }
@@ -213,7 +213,7 @@ namespace RiseOn.Outline {
             if (stage is Stage.Flood) {
                 if (nextStep < stepCount && stepFrame != Time.frameCount) {
                     cmd.Clear();
-                    RecordSteps(StepsPerFrame());
+                    RecordSteps(StepsPerFrame(stepCount));
                 }
 
                 if (nextStep < stepCount) return false;
@@ -255,7 +255,7 @@ namespace RiseOn.Outline {
             mask = null;
         }
 
-        private int StepsPerFrame() {
+        internal static int StepsPerFrame(int stepCount) {
             return Mathf.CeilToInt(stepCount / (float)FloodFrames);
         }
 

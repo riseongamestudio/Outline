@@ -32,7 +32,7 @@ For a registry installation, use:
 
 <!-- riseon:self-install -->
 ```json
-{"com.riseon.outline": "1.0.15"}
+{"com.riseon.outline": "1.1.0"}
 ```
 <!-- /riseon:self-install -->
 
@@ -107,9 +107,28 @@ With caching enabled, AlwaysVisible can retain tint-independent coverage in R32 
 
 Replaced textures and captured materials share an enclosing rendering-context lifetime. A generation still used by an admitted or recorded graph is retired instead of destroyed immediately; the shared tracker keeps the admitted context history when a pass is created after that context begins. Recursive public SRP render requests are unsupported and are not a validated rendering path. Early supported Editor/player hooks install the shared tracker. If initialization first occurs too late, or context ordering becomes untrusted, new work reports Unsupported. Already used resources can remain quarantined until a genuine reload/teardown rather than being released at a guessed boundary. This conservative abnormal-path limitation is not a zero-leak guarantee. Resource formats, pass/work counters, output and memory/performance must be measured on the actual workload; this contract promises no fixed frame rate.
 
+### Spreading a 3D rebuild across frames
+
+For a moving group whose outline can trail the geometry, choose **Explicit Revision** and **Latency → Async**. The 3D default is **Immediate**. The capture-based sprite and UI profiles have their own defaults.
+
+```csharp
+group.Visibility = OutlineVisibility.Visible;
+group.CacheMode = OutlineCacheMode.ExplicitRevision;
+group.ConservativeRoi = true;
+group.Latency = OutlineLatency.Async;
+```
+
+This schedules cached Visible outlines with a radius above 4 and at most 6.5 render pixels on the packed R8 path. It requires sampleable RG32 float jump buffers, the depth-mask shader passes and dimensions up to 16384 per axis. Other paths run immediately. The setting does not change resolution, radius or depth policy.
+
+Each camera captures the mask and target depth once and runs five jumps over three rendered frames (2, 2, 1). The first two frames of a cold capture have no outline. While refreshing, the last complete outline and its matching target depth remain visible. The compositor tests current scene depth at the source and destination. An older outline can trail a fast object or briefly remain at its former location. Choose Immediate for precise drag feedback. Disable the group to clear the outline and cancel outstanding work immediately.
+
+A completed capture is two frames old when first shown. With continuous motion and a fixed camera it can be four frames old before the next update. Changes during capture coalesce into the next snapshot. A camera or descriptor change invalidates screen-space history and can require an immediate rebuild. Multiple renders in the same frame do not advance the same pending capture twice.
+
+The async path keeps two complete target-depth and offset buffers and one reusable RG32 jump checkpoint per active camera and group. At 1080 × 2400, R32 depth plus R8 offsets for both generations take about 24.7 MiB. The checkpoint can use up to 19.8 MiB more, depending on the largest work window. These figures exclude transient render targets. For rigid opaque meshes, a local update uses the old and new projected bounds with both jump halos. Keep mesh bounds conservative and call `Invalidate()` or increment `ExplicitRevision` after modifying vertices or coverage in place. The transform hash alone cannot identify edits to mesh data.
+
 ### Recording 3D outline work
 
-Read `Outline3DBase.TryGetRenderDiagnostics` from `RenderPipelineManager.endCameraRendering`. The group holds one completed sample while Ready. It keeps no history. In a multi-camera capture, check both identifiers before storing a sample in a fixed-size buffer.
+Read `Outline3DBase.TryGetRenderDiagnostics` from `RenderPipelineManager.endCameraRendering`. The group holds the latest recorded sample, including a pending first capture. It keeps no history. In a multi-camera capture, check both identifiers before storing a sample in a fixed-size buffer.
 
 ```csharp
 if (group.TryGetRenderDiagnostics(out var sample) &&
@@ -119,7 +138,9 @@ if (group.TryGetRenderDiagnostics(out var sample) &&
 }
 ```
 
-`GroupRevision`, `SourceRevision` and `ExplicitRevision` describe inputs at graph recording time. The source value is a combined fingerprint. A camera or transform change can also invalidate the mask. `MaskGeneration` stays constant on reuse and is zero in EveryRender mode. Compare generations within one renderer feature and camera lifetime. `MaskPasses` counts executed mask passes, including the separate GLES depth pass. A direct field has both `FieldHit` and `FieldRebuilt` false. `SeedPixels` counts the work rectangle multiplied by executed seed and jump passes. These counters describe submitted render work and do not measure GPU time. Read `Reason` only when a formatted status is needed.
+`CaptureFrame` and `MaskGeneration` identify the capture being processed. `PendingJumpPasses` counts the remaining steps. `DisplayedGeneration` and `DisplayedCaptureFrame` identify the completed image being drawn. During a cold async capture they are zero and −1 until publication. `UpdatedRegion` is the final local patch when applicable.
+
+`GroupRevision`, `SourceRevision` and `ExplicitRevision` describe inputs at mask capture time. The source value is a combined fingerprint. A camera or transform change can also invalidate the mask. `MaskGeneration` stays constant on reuse and is zero in EveryRender mode. Compare generations within one renderer feature and camera lifetime. `MaskPasses` counts executed mask passes, including the separate GLES depth pass. A direct field has both `FieldHit` and `FieldRebuilt` false. `SeedPixels` sums the scissored area of the executed seed and jump passes, accounting for the smaller final patch. These counters describe submitted render work and do not measure GPU time. Read `Reason` only when a formatted status is needed.
 
 ## Requirements
 
@@ -137,7 +158,7 @@ if (group.TryGetRenderDiagnostics(out var sample) &&
 
 Use Unity 6000.7. LitMotion 2.0+ and DOTween are optional `IOutline.Color` adapters shared across rendering families. Without Odin, Requirements emits an explicit diagnostic and the other package assemblies do not compile.
 
-See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.0.15/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
+See [Tests](Tests/README.md), [CONTRIBUTING](https://github.com/riseongamestudio/Outline/blob/v1.1.0/CONTRIBUTING.md) and [CHANGELOG](CHANGELOG.md). Managed compilation does not establish rendered image correctness, native shader/linker inclusion, device behavior or GPU performance. The mobile cache/lifetime revision requires measured render and native acceptance; source review alone supplies neither. Viewport-pixel scissors use the projected output rectangle independently of texture sampling origins. The compositor applies sampling UV correction separately, including on an actual top-origin backbuffer.
 
 ## Change log
 

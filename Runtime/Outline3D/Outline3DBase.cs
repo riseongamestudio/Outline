@@ -21,6 +21,11 @@ namespace RiseOn.Outline {
         public bool ConservativeRoi { get => conservativeRoi; set => conservativeRoi = value; }
         public OutlineCacheMode CacheMode { get => cacheMode; set { cacheMode = value; Invalidate(); } }
         public ulong ExplicitRevision { get; set; }
+        [SerializeField, ShowIf(nameof(UsesExplicitRevision)), Tooltip("Async spreads five jumps across three frames for cached Visible outlines over 4 through 6.5 render pixels. The last completed pose can trail motion by four frames.")]
+        private OutlineLatency latency = OutlineLatency.Immediate;
+        private bool UsesExplicitRevision => cacheMode is OutlineCacheMode.ExplicitRevision && visibility is OutlineVisibility.Visible;
+        /// <summary>Async stages wide Visible captures and repairs rigid motion locally. Invalidate after editing mesh data in place.</summary>
+        public OutlineLatency Latency { get => latency; set => latency = value; }
         private readonly OutlineTargets<Renderer> members = new(value => value is MeshRenderer);
         private readonly HashSet<string> reported = new();
         // Only temporary input buffers are reused. Snapshot results remain caller-owned and
@@ -69,10 +74,11 @@ namespace RiseOn.Outline {
         private string reason = "Waiting for a camera render.";
         private OutlineFeature.RenderDiagnostics lastRender;
         [ShowInInspector, ReadOnly] public string Reason => reason ??= lastRender.ToString();
-        /// <summary>Returns the last completed render while Ready. Check Frame when correlating a capture with the player loop.</summary>
+        /// <summary>Includes the first pending capture. Check Frame and DisplayedGeneration before interpreting it as visible.</summary>
         public bool TryGetRenderDiagnostics(out OutlineFeature.RenderDiagnostics diagnostics) {
-            diagnostics = Status == OutlineStatus.Ready ? lastRender : default;
-            return Status == OutlineStatus.Ready;
+            bool available = Status == OutlineStatus.Ready || (Status == OutlineStatus.Pending && lastRender.PendingJumpPasses > 0 && lastRender.Frame == Time.frameCount);
+            diagnostics = available ? lastRender : default;
+            return available;
         }
         [ShowInInspector, ReadOnly, HideInEditorMode, LabelText("Effective")] public IReadOnlyList<Renderer> EffectiveTargets => members.Effective;
         public virtual void Invalidate() { if (disposed) return; CollectTargets(); members.Scan(DefaultTargets); ++Revision; }
@@ -159,7 +165,8 @@ namespace RiseOn.Outline {
             return true;
         }
         internal void ReportReady(OutlineFeature.RenderDiagnostics diagnostics) {
-            heartbeat = Time.frameCount; Status = OutlineStatus.Ready;
+            heartbeat = Time.frameCount;
+            Status = diagnostics.PendingJumpPasses > 0 && diagnostics.DisplayedGeneration == 0 ? OutlineStatus.Pending : OutlineStatus.Ready;
             lastRender = diagnostics; reason = null;
         }
         internal void Report(OutlineStatus status, string reason) {

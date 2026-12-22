@@ -89,16 +89,25 @@ namespace RiseOn.Outline {
             public readonly ulong ExplicitRevision, SourceRevision, MaskGeneration;
             public readonly float Radius;
             public readonly Rect Output, Work;
+            /// <summary>Only this region was rewritten in the persistent field. Empty on a full rebuild or hit.</summary>
+            public readonly Rect UpdatedRegion;
+            /// <summary>Zero displayed generation means the first capture has not been published yet.</summary>
+            public readonly ulong DisplayedGeneration;
+            public readonly int PendingJumpPasses, CaptureFrame, DisplayedCaptureFrame;
             /// <summary>None when the first jump extracts coverage from the nearest-depth texture.</summary>
             public readonly GraphicsFormat MaskFormat;
             public readonly GraphicsFormat DepthFormat, FieldFormat;
             private readonly bool tracked;
-            public long SeedPixels => (long)Work.width * (long)Work.height * (SeedPasses + JumpPasses);
-            public bool FieldHit => !FieldRebuilt && FieldFormat != GraphicsFormat.None && (!UsesSceneDepth || Wide || CoverageBound);
+            public long SeedPixels => (long)Work.width * (long)Work.height * (SeedPasses + JumpPasses) -
+                (FieldRebuilt && UpdatedRegion.width > 0 ? (long)Work.width * (long)Work.height - (long)UpdatedRegion.width * (long)UpdatedRegion.height : 0);
+            public bool FieldHit => PendingJumpPasses == 0 && !FieldRebuilt && FieldFormat != GraphicsFormat.None && (!UsesSceneDepth || Wide || CoverageBound);
             internal RenderDiagnostics(EntityId cameraId, uint groupRevision, ulong explicitRevision, ulong sourceRevision, ulong maskGeneration,
                 int maskPasses, bool fieldRebuilt, bool wide, bool usesSceneDepth, int width, int height,
                 int seedPasses, int jumpPasses, float radius, Rect output, Rect work, bool targetBackbuffer, bool outputFlipped,
-                bool coverageBound, bool separable, bool usesDepthAttachment, int msaa, GraphicsFormat maskFormat, GraphicsFormat depthFormat, GraphicsFormat fieldFormat) {
+                bool coverageBound, bool separable, bool usesDepthAttachment, int msaa, GraphicsFormat maskFormat, GraphicsFormat depthFormat, GraphicsFormat fieldFormat,
+                Rect updatedRegion, int pendingJumpPasses, ulong displayedGeneration, int captureFrame, int displayedCaptureFrame) {
+                DisplayedGeneration = displayedGeneration; CaptureFrame = captureFrame; DisplayedCaptureFrame = displayedCaptureFrame;
+                UpdatedRegion = updatedRegion; PendingJumpPasses = pendingJumpPasses;
                 UsesDepthAttachment = usesDepthAttachment; CoverageBound = coverageBound; Separable = separable; Frame = Time.frameCount; Msaa = msaa;
                 MaskFormat = maskFormat; DepthFormat = depthFormat; FieldFormat = fieldFormat;
                 tracked = OutlineRenderingLifetime.IsTrusted;
@@ -113,7 +122,7 @@ namespace RiseOn.Outline {
                 (UsesDepthAttachment ? "; direct attachment" : "") + "; MSAA " + Msaa + "; render " + Width + "x" + Height + "; radius " + Radius + (Separable ? "; exact rows" : Wide ? "; JFA" : "; disk") +
                 "; mask " + (MaskRebuilt ? "rebuilt" : "hit") + "; field " + (FieldRebuilt ? "rebuilt" : FieldHit ? "hit" : "direct") +
                 "; seed passes " + SeedPasses + "; jump passes " + JumpPasses + "; work pixels " + (long)(Work.width * Work.height) +
-                "; processed seed pixels " + SeedPixels + "; output pixels " + (long)(Output.width * Output.height) + "; field format " + FieldFormat +
+                "; processed seed pixels " + SeedPixels + "; pending jumps " + PendingJumpPasses + "; output pixels " + (long)(Output.width * Output.height) + "; field format " + FieldFormat +
                 "; backbuffer " + TargetBackbuffer + "; output UV flipped " + OutputFlipped + "; lifetime " + (tracked ? "tracked" : "quarantined");
         }
         [SerializeField] protected RenderPassEvent injectionPoint = RenderPassEvent.AfterRenderingTransparents;
@@ -203,13 +212,48 @@ namespace RiseOn.Outline {
                 public bool Equals(Layout other) => width == other.width && height == other.height && msaa == other.msaa && mask == other.mask && depth == other.depth && attachment == other.attachment && field == other.field && target == other.target;
             }
             private sealed class MaskKey {
-                private readonly Matrix4x4 viewProjection;
-                internal readonly uint groupRevision;
-                internal readonly ulong sourceRevision, explicitRevision;
-                private readonly OutlineCacheMode mode;
-                private readonly List<Outline3DElement> elements;
-                internal MaskKey(Matrix4x4 viewProjection, Outline3DBase owner, ulong sourceRevision, List<Outline3DElement> elements) {
-                    this.viewProjection = viewProjection; groupRevision = owner.Revision; this.sourceRevision = sourceRevision; explicitRevision = owner.ExplicitRevision; mode = owner.CacheMode; this.elements = elements;
+                private Matrix4x4 viewProjection;
+                internal bool SameCamera(Matrix4x4 projection) => viewProjection.Equals(projection);
+                internal uint groupRevision;
+                internal ulong sourceRevision, explicitRevision;
+                private OutlineCacheMode mode;
+                private readonly List<Outline3DElement> elements = new();
+                internal List<Outline3DElement> Capture(Matrix4x4 projection, Outline3DBase owner, ulong revision, List<Outline3DElement> snapshot) {
+                    viewProjection = projection; groupRevision = owner.Revision; sourceRevision = revision;
+                    explicitRevision = owner.ExplicitRevision; mode = owner.CacheMode;
+                    elements.Clear(); elements.AddRange(snapshot);
+                    return elements;
+                }
+                // Async is explicit opt-in for rigid geometry. Mesh content changes require Invalidate or ExplicitRevision.
+                // A source's transform hash may change on every frame. Never use that hash to infer which pixels moved.
+                internal bool TryMotion(Matrix4x4 projection, Outline3DBase owner, List<Outline3DElement> current, Camera camera,
+                    int width, int height, out Rect dirty) {
+                    dirty = default;
+                    if (!viewProjection.Equals(projection) || explicitRevision != owner.ExplicitRevision || groupRevision != owner.Revision ||
+                        mode != owner.CacheMode || current.Count != elements.Count) return false;
+                    Bounds? changed = null;
+                    for (int i = 0; i < current.Count; ++i) {
+                        var a = elements[i]; var b = current[i];
+                        if (a.Mesh != b.Mesh || b.Mesh == null || a.AlphaTexture != null || b.AlphaTexture != null ||
+                            a.SubmeshIndex != b.SubmeshIndex || a.Cull != b.Cull || a.Layer != b.Layer) return false;
+                        if (a.Matrix.Equals(b.Matrix)) continue;
+                        var bounds = b.Mesh.bounds;
+                        if (!Include(a.Matrix, bounds, ref changed) || !Include(b.Matrix, bounds, ref changed)) return false;
+                    }
+                    if (!changed.HasValue) return false;
+                    dirty = OutlineRoi.Conservative(camera, changed, width, height, 1);
+                    return dirty.width > 0 && dirty.height > 0;
+                }
+                private static bool Include(Matrix4x4 matrix, Bounds local, ref Bounds? changed) {
+                    if (matrix.m30 != 0 || matrix.m31 != 0 || matrix.m32 != 0 || matrix.m33 != 1) return false;
+                    var min = local.min; var max = local.max;
+                    for (int i = 0; i < 8; ++i) {
+                        var point = matrix.MultiplyPoint3x4(new Vector3((i & 1) == 0 ? min.x : max.x, (i & 2) == 0 ? min.y : max.y, (i & 4) == 0 ? min.z : max.z));
+                        if (!float.IsFinite(point.x) || !float.IsFinite(point.y) || !float.IsFinite(point.z)) return false;
+                        var union = changed ?? new Bounds(point, Vector3.zero);
+                        union.Encapsulate(point); changed = union;
+                    }
+                    return true;
                 }
                 internal bool Matches(Matrix4x4 projection, Outline3DBase owner, ulong revision, List<Outline3DElement> current) {
                     if (!viewProjection.Equals(projection) || groupRevision != owner.Revision || sourceRevision != revision || explicitRevision != owner.ExplicitRevision || mode != owner.CacheMode || elements.Count != current.Count) return false;
@@ -229,11 +273,27 @@ namespace RiseOn.Outline {
                 internal FieldKey(ulong generation, Layout layout, float radius, bool wide, bool always, Rect output, Rect work) {
                     this.generation = generation; this.layout = layout; this.radius = radius; this.wide = wide; this.always = always; this.output = output; this.work = work;
                 }
+                internal bool SameKernel(FieldKey other) => layout.Equals(other.layout) && radius.Equals(other.radius) && wide == other.wide && always == other.always;
                 public bool Equals(FieldKey other) => generation == other.generation && layout.Equals(other.layout) && radius.Equals(other.radius) && wide == other.wide && always == other.always && output.Equals(other.output) && work.Equals(other.work);
             }
             private sealed class Storage {
                 internal readonly Layout layout;
-                internal RTHandle mask, depth, field;
+                internal RTHandle mask, depth, field, intermediate;
+                internal int completedSteps;
+                internal FieldKey pendingKey;
+                internal int captureFrame;
+                internal Rect output, work, update;
+                internal bool Compatible(Layout next, Matrix4x4 projection, FieldKey key) =>
+                    layout.Equals(next) && IsCreated && maskValid && maskKey.SameCamera(projection) &&
+                    (completedSteps > 0 ? pendingKey : fieldKey).SameKernel(key);
+                internal void PrepareIntermediate(Rect window) {
+                    int w = (int)window.width, h = (int)window.height;
+                    if (Created(intermediate) && intermediate.rt.width == w && intermediate.rt.height == h) return;
+                    intermediate?.Release();
+                    intermediate = RTHandles.Alloc(new RenderTextureDescriptor(w, h) { graphicsFormat = GraphicsFormat.R32G32_SFloat, depthBufferBits = 0, msaaSamples = 1 },
+                        filterMode: FilterMode.Point, wrapMode: TextureWrapMode.Clamp, name: "Outline3D staged jumps");
+                }
+                internal bool CanResume => completedSteps != 0 && Created(intermediate);
                 internal MaskKey maskKey;
                 internal FieldKey fieldKey;
                 internal ulong generation;
@@ -252,11 +312,33 @@ namespace RiseOn.Outline {
                     if (field == null) field = Allocate(layout, layout.field, coverage ? "Outline3D cached coverage" : "Outline3D cached seeds");
                 }
                 private static RTHandle Allocate(Layout layout, GraphicsFormat format, string name) => RTHandles.Alloc(new RenderTextureDescriptor(layout.width, layout.height) { graphicsFormat = format, depthBufferBits = 0, msaaSamples = 1 }, filterMode: FilterMode.Point, wrapMode: TextureWrapMode.Clamp, name: name);
-                internal void Release() { mask?.Release(); depth?.Release(); field?.Release(); mask = null; depth = null; field = null; maskValid = fieldValid = false; }
+                internal void Release() { mask?.Release(); depth?.Release(); field?.Release(); intermediate?.Release(); intermediate = null; mask = null; depth = null; field = null; maskValid = fieldValid = false; }
             }
             private sealed class Cache {
                 internal Outline3DBase owner;
-                internal Storage storage;
+                internal Storage storage, next;
+                internal readonly Record reusable = new();
+                internal bool asyncMode;
+                internal bool InFlight => storage?.lifetime.InFlight == true || next?.lifetime.InFlight == true;
+                internal int lastSubmit = -1, lastSeen = -1;
+                internal bool TrackView(Matrix4x4 view, Layout layout, FieldKey kernel) {
+                    var last = next?.CanResume == true ? next : storage;
+                    if (last == null || !last.maskValid || last.lifetime.InFlight) return true;
+                    if (!last.Compatible(layout, view, kernel)) {
+                        // No screen-space history is valid under a changed camera or footprint.
+                        // Render synchronously while that view moves, or a pan could starve forever.
+                        Retire(next); next = null; lastSubmit = -1;
+                        return false;
+                    }
+                    return true;
+                }
+                internal void Clear() {
+                    Retire(storage); Retire(next); storage = next = null; lastSubmit = -1;
+                }
+                internal void Publish(Storage completed) {
+                    if (next != completed) return;
+                    next = storage; storage = completed;
+                }
                 internal Action released;
                 internal void Detach() { if (!ReferenceEquals(owner, null)) owner.Released -= released; owner = null; released = null; }
             }
@@ -269,11 +351,11 @@ namespace RiseOn.Outline {
             internal void Dispose() {
                 if (disposed) return;
                 disposed = true;
-                foreach (var cache in caches.Values) { cache.Detach(); Retire(cache.storage); }
+                foreach (var cache in caches.Values) { cache.Detach(); cache.Clear(); }
                 caches.Clear(); materials.Retire();
             }
             private void ReleaseOwner((Camera, Outline3DBase) key, Cache cache) {
-                caches.Remove(key); cache.Detach(); Retire(cache.storage);
+                caches.Remove(key); cache.Detach(); cache.Clear();
             }
             internal void Prune() {
                 if (caches.Count == 0) return;
@@ -316,31 +398,49 @@ namespace RiseOn.Outline {
                 internal bool directDepth, fieldExecuted, wide, separable, always, backbuffer, outputFlipped, coverageBound;
                 internal int width, height, msaa, seedPasses, jumpPasses;
                 internal float radius;
-                internal Rect output, work, seedWindow;
+                internal Rect output, work, seedWindow, updatedRegion;
+                internal int pendingSteps;
+                internal Cache stagedCache;
+                internal Storage previous;
+                internal bool stage => stagedCache != null;
+                internal void Reset() {
+                    maskPasses = seedPasses = jumpPasses = pendingSteps = 0;
+                    outputFlipped = fieldExecuted = false;
+                    previous = storage = null; stagedCache = null;
+                    updatedRegion = seedWindow = default;
+                }
                 internal GraphicsFormat maskFormat, depthFormat, fieldFormat;
                 internal void MaskComplete() {
                     if (storage == null) return;
                     storage.maskKey = maskKey; storage.generation = generation; storage.maskValid = true;
+                    storage.captureFrame = Time.frameCount; storage.output = output; storage.work = work; storage.update = updatedRegion;
                 }
                 internal void FieldComplete() {
                     fieldExecuted = true;
                     if (storage == null) return;
-                    storage.fieldKey = fieldKey; storage.fieldValid = true;
+                    storage.fieldKey = fieldKey; storage.fieldValid = true; storage.completedSteps = 0;
+                    stagedCache?.Publish(storage);
+                }
+                internal void StageComplete(int steps) {
+                    storage.completedSteps = steps; storage.pendingKey = fieldKey;
+                    Complete();
                 }
                 internal void Complete() {
                     if (owner == null || !owner.isActiveAndEnabled) return;
+                    var shown = pendingSteps > 0 ? previous : storage;
                     var stats = new RenderDiagnostics(cameraId, maskKey.groupRevision, maskKey.explicitRevision, maskKey.sourceRevision, generation,
                         maskPasses, fieldExecuted, wide, !always, width, height, seedPasses, jumpPasses,
-                        radius, output, work, backbuffer, outputFlipped, coverageBound, separable, directDepth, msaa, maskFormat, depthFormat, fieldFormat);
+                        radius, output, work, backbuffer, outputFlipped, coverageBound, separable, directDepth, msaa, maskFormat, depthFormat, fieldFormat, updatedRegion, pendingSteps,
+                        shown?.generation ?? 0, storage?.captureFrame ?? Time.frameCount, shown?.captureFrame ?? -1);
                     owner.ReportReady(stats);
                     NotifyRendered(owner, stats);
                 }
             }
             private sealed class MaskData { internal List<Outline3DElement> elements; internal Material[] materials; internal bool packedDepth, always, depthOnly, complete; internal Matrix4x4 viewProjection; internal Record record; }
-            private sealed class SeedData { internal TextureHandle source; internal Material material; internal Vector4 size; internal int step, pass; internal Rect work; internal Record record; internal bool final; }
+            private sealed class SeedData { internal TextureHandle source; internal Material material; internal Vector4 size; internal int step, pass; internal Rect work; internal Record record; internal bool final; internal int checkpoint; }
             private sealed class CompositeData {
                 internal TextureHandle mask, targetDepth, sceneDepth, seeds, coverage, destination;
-                internal Material material; internal Vector4 size, style; internal Color color; internal Rect roi; internal bool packedDepth; internal int shaderPass; internal Record record;
+                internal Material material; internal Vector4 size, style; internal Color color; internal Rect roi; internal bool packedDepth, displayPrevious; internal int shaderPass; internal Record record;
             }
             internal OutlinePass(Material[] masks, Material composite, Material jfa) {
                 this.masks = masks; this.composite = composite; this.jfa = jfa;
@@ -422,14 +522,80 @@ namespace RiseOn.Outline {
                     }
                     var maskFormat = depthMask ? GraphicsFormat.None : format;
                     var layout = new Layout(width, height, descriptor.msaaSamples, maskFormat, sampledDepthFormat, depthFormat, fieldFormat, descriptor.graphicsFormat);
-                    var record = new Record { directDepth = direct, owner = group, cameraId = camera.GetEntityId(), wide = wide, separable = separable, always = always, coverageBound = coverageBound, backbuffer = resources.isActiveTargetBackBuffer, width = width, height = height, msaa = descriptor.msaaSamples, radius = radius, output = output, work = work, maskFormat = maskFormat, depthFormat = sampledDepthFormat, fieldFormat = fieldFormat };
-                    var redraw = true; var rebuild = fieldFormat != GraphicsFormat.None;
-                    if (cached) {
+                    Cache cache = null;
+                    if (cached && !caches.TryGetValue((camera, group), out cache)) {
                         var key = (camera, group);
-                        if (!caches.TryGetValue(key, out var cache)) {
-                            cache = new Cache { owner = group }; var owned = cache;
-                            cache.released = () => ReleaseOwner(key, owned); group.Released += cache.released; caches.Add(key, cache);
+                        cache = new Cache { owner = group }; var owned = cache;
+                        cache.released = () => ReleaseOwner(key, owned); group.Released += cache.released; caches.Add(key, cache);
+                    }
+                    var record = cache != null && !cache.InFlight ? cache.reusable : new Record();
+                    record.Reset(); record.directDepth = direct; record.owner = group; record.cameraId = camera.GetEntityId();
+                    record.wide = wide; record.separable = separable; record.always = always; record.backbuffer = resources.isActiveTargetBackBuffer;
+                    record.width = width; record.height = height; record.msaa = descriptor.msaaSamples;
+                    record.radius = radius; record.output = output; record.work = work;
+                    record.maskFormat = maskFormat; record.depthFormat = sampledDepthFormat; record.fieldFormat = fieldFormat;
+                    var redraw = true; var rebuild = fieldFormat != GraphicsFormat.None;
+                    var asyncFlood = depthMask && group.CacheMode == OutlineCacheMode.ExplicitRevision && group.Latency == OutlineLatency.Async;
+                    if (cached && cache.asyncMode != asyncFlood) { cache.Clear(); cache.asyncMode = asyncFlood; }
+                    var kernel = new FieldKey(0, layout, radius, wide, always, output, work);
+                    if (asyncFlood) {
+                        if (Time.frameCount - cache.lastSeen > 1) cache.Clear();
+                        cache.lastSeen = Time.frameCount;
+                        asyncFlood = cache.TrackView(viewProjection, layout, kernel);
+                    }
+                    if (asyncFlood) {
+                        var front = cache.storage;
+                        var back = cache.next;
+                        if (front != null && (!front.Compatible(layout, viewProjection, kernel) || !front.fieldValid)) {
+                            cache.Clear(); front = back = null;
                         }
+                        // A queued mask has no valid contents until its graph callback runs.
+                        // Do not discard it as stale when the same camera is recorded again.
+                        bool busy = back?.lifetime.InFlight == true || cache.lastSubmit == Time.frameCount;
+                        if (!busy && back != null && (!back.Compatible(layout, viewProjection, kernel) ||
+                            (back.completedSteps > 0 && !back.CanResume))) {
+                            Retire(back); back = cache.next = null; cache.lastSubmit = -1;
+                        }
+                        bool resume = back?.CanResume == true;
+                        if (busy || (!resume && front != null && front.maskKey.Matches(viewProjection, group, revision, elements) &&
+                            front.fieldKey.Equals(new FieldKey(front.generation, layout, radius, wide, always, output, work)))) {
+                            if (front == null) continue;
+                            Use(front); record.storage = front; record.generation = front.generation;
+                            record.maskKey = front.maskKey; record.output = front.output; record.work = front.work;
+                            redraw = rebuild = false;
+                        } else {
+                            if (back == null) back = cache.next = new Storage(layout, false);
+                            cache.lastSubmit = Time.frameCount;
+                            record.stagedCache = cache; record.previous = front; record.storage = back;
+                            Use(back);
+                            if (resume) {
+                                // Use the captured geometry, work window and generation for all three slices.
+                                // Pose changes coalesce into the next capture instead of restarting this one.
+                                redraw = false; record.generation = back.generation; record.maskKey = back.maskKey;
+                                record.fieldKey = back.pendingKey; record.output = back.output;
+                                record.work = work = back.work; record.updatedRegion = back.update;
+                            } else {
+                                // The published field never samples the scratch checkpoint. Transfer
+                                // its ownership only after the previous render context has completed.
+                                if (front != null && !front.lifetime.InFlight && back.intermediate == null) {
+                                    back.intermediate = front.intermediate; front.intermediate = null;
+                                }
+                                record.generation = ++generation;
+                                record.fieldKey = new FieldKey(record.generation, layout, radius, wide, always, output, work);
+                                if (back.fieldValid && back.maskKey.TryMotion(viewProjection, group, elements, camera, width, height, out var dirty)) {
+                                    // Compare against this buffer's own last completed generation. A change
+                                    // propagates one jump halo, then evaluation needs a second halo of inputs.
+                                    var halo = OutlineRoi.JumpHalo(radius, width, height);
+                                    var update = OutlineRoi.Expand(dirty, halo, width, height);
+                                    var patch = OutlineRoi.Expand(update, halo, width, height);
+                                    if (patch.width * patch.height < work.width * work.height) {
+                                        record.updatedRegion = update; record.work = work = patch;
+                                    }
+                                }
+                                back.maskValid = back.fieldValid = false;
+                            }
+                        }
+                    } else if (cached) {
                         var storage = cache.storage;
                         if (storage == null || !storage.layout.Equals(layout) || !storage.IsCreated) { Retire(storage); storage = cache.storage = new Storage(layout, always || coverageBound, coverageBound); }
                         redraw = !storage.maskValid || !storage.maskKey.Matches(viewProjection, group, revision, elements);
@@ -449,8 +615,8 @@ namespace RiseOn.Outline {
                     // Graph execution may outlive this recording and its pooled input.
                     // Only a submitted mask needs its own immutable element list.
                     if (redraw) {
-                        elements = new List<Outline3DElement>(snapshot);
-                        record.maskKey = new MaskKey(viewProjection, group, revision, elements);
+                        record.maskKey = record.storage?.maskKey ?? new MaskKey();
+                        elements = record.maskKey.Capture(viewProjection, group, revision, snapshot);
                     } else record.maskKey = record.storage.maskKey;
                     // Avoid an additional disk resolve for continuously moving groups.
                     // Only a silhouette actually reused from a prior render earns the bound.
@@ -504,17 +670,37 @@ namespace RiseOn.Outline {
                         if (!always && cached && !rebuild) seeds = field;
                         else if (!always || !field.IsValid() || rebuild) {
                             record.seedWindow = packedOffsets ? SeedWindow(work, width, height) : new Rect(0, 0, width, height);
+                            if (record.stage && record.storage.intermediate?.rt != null) {
+                                // Reuse the high-water bucket instead of reallocating on alternating wide and small patches.
+                                var rt = record.storage.intermediate.rt;
+                                float w = Mathf.Max(rt.width, record.seedWindow.width), h = Mathf.Max(rt.height, record.seedWindow.height);
+                                record.seedWindow = new Rect(Mathf.Min(work.xMin, width - w), (height - h) / 2, w, h);
+                            }
                             var seedDesc = Description((int)record.seedWindow.width, (int)record.seedWindow.height, seedFormat, "Outline3D seeds");
                             var firstJump = OutlineRoi.FirstJump(radius, width, height);
-                            seeds = graph.CreateTexture(seedDesc);
-                            var fusedFirst = !always && jfa.passCount >= 5;
-                            RecordSeed(graph, depthMask ? targetDepth : targetMask, seeds, record, fusedFirst ? firstJump : 0,
-                                depthMask ? 6 : fusedFirst ? 4 : 0, false);
-                            for (var jump = fusedFirst ? firstJump >> 1 : firstJump; jump > 0; jump >>= 1) {
-                                var destination = graph.CreateTexture(seedDesc); RecordSeed(graph, seeds, destination, record, jump, 1, false); seeds = destination;
+                            if (record.stage) {
+                                if (!RecordStaged(graph, targetDepth, field, seedDesc, record, firstJump)) {
+                                    var front = record.previous;
+                                    if (front != null) {
+                                        Use(front);
+                                        RecordComposite(graph, default, graph.ImportTexture(front.depth), sceneDepth, graph.ImportTexture(front.field),
+                                            default, resources.activeColorTexture, record, group.Color, packedDepth, 6,
+                                            "Outline3D Previous Generation", compositeTiming, true);
+                                    }
+                                    continue;
+                                }
+                                seeds = field;
+                            } else {
+                                seeds = graph.CreateTexture(seedDesc);
+                                var fusedFirst = !always && jfa.passCount >= 5;
+                                RecordSeed(graph, depthMask ? targetDepth : targetMask, seeds, record, fusedFirst ? firstJump : 0,
+                                    depthMask ? 6 : fusedFirst ? 4 : 0, false);
+                                for (var jump = fusedFirst ? firstJump >> 1 : firstJump; jump > 0; jump >>= 1) {
+                                    var destination = graph.CreateTexture(seedDesc); RecordSeed(graph, seeds, destination, record, jump, 1, false); seeds = destination;
+                                }
+                                var refined = !always && field.IsValid() ? field : graph.CreateTexture(seedDesc);
+                                RecordSeed(graph, seeds, refined, record, 1, packedOffsets ? 5 : 1, !always && field.IsValid()); seeds = refined;
                             }
-                            var refined = !always && field.IsValid() ? field : graph.CreateTexture(seedDesc);
-                            RecordSeed(graph, seeds, refined, record, 1, packedOffsets ? 5 : 1, !always && field.IsValid()); seeds = refined;
                         }
                     }
                     if ((always && !separable || record.coverageBound) && field.IsValid() && rebuild) RecordComposite(graph, targetMask, default, default, seeds, default, field, record, Color.white, packedDepth, record.coverageBound ? 4 : 1, "Outline3D Coverage Resolve", resolveTiming);
@@ -562,30 +748,54 @@ namespace RiseOn.Outline {
                     if (draw.final) draw.record.FieldComplete();
                 });
             }
-            private void RecordSeed(RenderGraph graph, TextureHandle source, TextureHandle destination, Record record, int jump, int shaderPass, bool final) {
+            // The packed Visible path (4 < radius <= 6.5) always has steps 8,4,2,1,1.
+            // The checkpoint is private to the camera/group. Only the final pass publishes a field.
+            private bool RecordStaged(RenderGraph graph, TextureHandle depth, TextureHandle field, TextureDesc desc, Record record, int firstJump) {
+                const int count = 5;
+                var storage = record.storage;
+                var start = storage.completedSteps;
+                var end = Mathf.Min(count, start + OutlineCapture.StepsPerFrame(count));
+                record.pendingSteps = count - end;
+                storage.PrepareIntermediate(record.seedWindow);
+                var checkpoint = graph.ImportTexture(storage.intermediate);
+                var source = start == 0 ? depth : checkpoint;
+                for (int i = start; i < end; ++i) {
+                    bool final = i == count - 1;
+                    bool save = !final && i == end - 1;
+                    var destination = final ? field : save ? checkpoint : graph.CreateTexture(desc);
+                    RecordSeed(graph, source, destination, record, Mathf.Max(1, firstJump >> i), i == 0 ? 6 : final ? 5 : 1, final, save ? end : 0);
+                    source = destination;
+                }
+                return end == count;
+            }
+            private void RecordSeed(RenderGraph graph, TextureHandle source, TextureHandle destination, Record record, int jump, int shaderPass, bool final, int checkpoint = 0) {
                 using var builder = graph.AddRasterRenderPass<SeedData>(shaderPass == 0 ? "Outline3D Seed" : "Outline3D Jump", out var data, shaderPass == 0 ? seedTiming : jumpTiming);
                 data.source = source; data.material = jfa; data.size = new Vector4(record.width, record.height, 1f / record.width, 1f / record.height); data.step = jump; data.pass = shaderPass; data.work = record.work; data.record = record; data.final = final;
-                builder.UseTexture(source, AccessFlags.Read); builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll); builder.AllowPassCulling(false);
+                data.checkpoint = checkpoint;
+                bool preserve = final && record.updatedRegion.width > 0;
+                builder.UseTexture(source, AccessFlags.Read); builder.SetRenderAttachment(destination, 0, preserve ? AccessFlags.ReadWrite : AccessFlags.WriteAll); builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (SeedData draw, RasterGraphContext context) => {
                     // Every sampled texel outside the written work region is an explicit invalid seed.
-                    context.cmd.ClearRenderTarget(RTClearFlags.Color, draw.pass == 5 ? Color.clear : new Color(-1, -1, 0, 0), 1, 0);
+                    bool preserve = draw.final && draw.record.updatedRegion.width > 0;
+                    if (!preserve) context.cmd.ClearRenderTarget(RTClearFlags.Color, draw.pass == 5 ? Color.clear : new Color(-1, -1, 0, 0), 1, 0);
                     var properties = context.renderGraphPool.GetTempMaterialPropertyBlock(); properties.SetVector(seedSizeId, draw.size); properties.SetFloat(jumpId, draw.step);
                     var window = draw.record.seedWindow;
                     properties.SetVector(seedWindowId, new Vector4(window.x, window.y, window.width, window.height));
                     properties.SetVector(seedWorkId, new Vector4(draw.work.xMin, draw.work.yMin, draw.work.xMax, draw.work.yMax));
                     // Resolve the private graph texture only while this raster callback owns its read dependency.
                     properties.SetTexture(seedSourceId, (Texture)draw.source);
-                    var scissor = draw.work;
+                    var scissor = preserve ? draw.record.updatedRegion : draw.work;
                     if (!draw.final) scissor.position -= window.position;
                     context.cmd.EnableScissorRect(scissor); context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.pass, MeshTopology.Triangles, 3, 1, properties); context.cmd.DisableScissorRect();
                     if (draw.pass == 0) ++draw.record.seedPasses; else ++draw.record.jumpPasses;
                     if (draw.final) draw.record.FieldComplete();
+                    else if (draw.checkpoint != 0) draw.record.StageComplete(draw.checkpoint);
                 });
             }
-            private void RecordComposite(RenderGraph graph, TextureHandle mask, TextureHandle targetDepth, TextureHandle sceneDepth, TextureHandle seeds, TextureHandle coverage, TextureHandle destination, Record record, Color color, bool packedDepth, int shaderPass, string name, ProfilingSampler timing) {
+            private void RecordComposite(RenderGraph graph, TextureHandle mask, TextureHandle targetDepth, TextureHandle sceneDepth, TextureHandle seeds, TextureHandle coverage, TextureHandle destination, Record record, Color color, bool packedDepth, int shaderPass, string name, ProfilingSampler timing, bool displayPrevious = false) {
                 using var builder = graph.AddRasterRenderPass<CompositeData>(name, out var data, timing);
                 data.mask = mask; data.targetDepth = targetDepth; data.sceneDepth = sceneDepth; data.seeds = seeds; data.coverage = coverage; data.destination = destination; data.material = composite; data.color = color; data.packedDepth = packedDepth; data.shaderPass = shaderPass; data.record = record;
-                data.size = new Vector4(record.width, record.height, 1f / record.width, 1f / record.height); data.style = new Vector4(record.radius, record.owner.DepthBias, record.always ? 1 : 0, record.wide ? 1 : 0); data.roi = record.output;
+                data.size = new Vector4(record.width, record.height, 1f / record.width, 1f / record.height); data.style = new Vector4(record.radius, record.owner.DepthBias, record.always ? 1 : 0, record.wide ? 1 : 0); data.displayPrevious = displayPrevious; data.roi = displayPrevious ? record.previous.output : record.output;
                 if (mask.IsValid()) builder.UseTexture(mask, AccessFlags.Read);
                 if (targetDepth.IsValid()) builder.UseTexture(targetDepth, AccessFlags.Read);
                 if (sceneDepth.IsValid()) builder.UseTexture(sceneDepth, AccessFlags.Read);
@@ -611,7 +821,7 @@ namespace RiseOn.Outline {
                     if (draw.shaderPass != 1 && draw.shaderPass != 4) draw.record.outputFlipped = flip;
                     // Viewport-pixel scissors do not change with texture sampling origins.
                     context.cmd.EnableScissorRect(draw.roi); context.cmd.DrawProcedural(Matrix4x4.identity, draw.material, draw.shaderPass, MeshTopology.Triangles, 3, 1, properties); context.cmd.DisableScissorRect();
-                    if (draw.shaderPass == 1 || draw.shaderPass == 4) draw.record.FieldComplete(); else draw.record.Complete();
+                    if (draw.shaderPass == 1 || draw.shaderPass == 4) draw.record.FieldComplete(); else if (!draw.displayPrevious) draw.record.Complete();
                 });
             }
             private static bool DepthSupported(GraphicsFormat format) => SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render);

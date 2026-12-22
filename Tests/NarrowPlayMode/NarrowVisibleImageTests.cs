@@ -237,6 +237,166 @@ namespace RiseOn.Outline.RenderTests {
                 ++pose;
             }
         }
+        private sealed class RigidSource : IOutline3DSource {
+            internal List<Renderer> Targets;
+            public IEnumerable<Renderer> Represents => Targets;
+            public void Dispose() { }
+            public void GetSnapshot(List<Outline3DElement> elements, out ulong revision, out Bounds? bounds) {
+                bounds = null; var hash = new HashCode();
+                foreach (var target in Targets) {
+                    var matrix = target.localToWorldMatrix;
+                    hash.Add(matrix);
+                    elements.Add(new Outline3DElement(target.GetComponent<MeshFilter>().sharedMesh, 0, matrix));
+                    var box = bounds ?? target.bounds; box.Encapsulate(target.bounds); bounds = box;
+                }
+                revision = unchecked((uint)hash.ToHashCode());
+            }
+        }
+        [UnityTest] public IEnumerator AsyncCaptureAdvancesOnlyOncePerFrameAndRecoversLostCheckpoint() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            camera.enabled = false;
+            var target = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube)).GetComponent<Renderer>();
+            target.sharedMaterial = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = Color.blue });
+            var group = Go("Async repeated render").AddComponent<Outline3DGroup>();
+            group.Camera = camera; group.SetTargets(new[] { target }); group.Width = 4.32f;
+            Assert.AreEqual(OutlineLatency.Immediate, group.Latency);
+            group.CacheMode = OutlineCacheMode.ExplicitRevision; group.Latency = OutlineLatency.Async;
+            var request = new UniversalRenderPipeline.SingleCameraRequest { destination = output };
+            var events = new List<OutlineFeature.RenderDiagnostics>();
+            void Capture(Outline3DBase owner, OutlineFeature.RenderDiagnostics d) { if (group == owner) events.Add(d); }
+            void Submit() { RenderPipeline.SubmitRenderRequest(camera, request); }
+            OutlineFeature.Rendered += Capture;
+            try {
+                Submit(); Assert.IsTrue(group.TryGetRenderDiagnostics(out var first));
+                if (!first.Wide || first.MaskFormat != Format.None) Assert.Ignore("Requires packed Visible offsets.");
+                Assert.AreEqual(OutlineStatus.Pending, group.Status);
+                Assert.AreEqual(3, first.PendingJumpPasses);
+                Submit(); Assert.AreEqual(1, events.Count);
+                var scratch = CapturedHandles(ActiveOutlineFeature(), "intermediate");
+                Assert.AreEqual(1, scratch.Length); scratch[0].rt.Release();
+                yield return null;
+                Submit(); Assert.AreEqual(3, events[1].PendingJumpPasses);
+                Assert.AreNotEqual(first.MaskGeneration, events[1].MaskGeneration);
+                yield return null;
+                Submit(); Submit(); Assert.AreEqual(3, events.Count); Assert.AreEqual(1, events[2].PendingJumpPasses);
+                yield return null;
+                Submit(); Assert.AreEqual(OutlineStatus.Ready, group.Status);
+                Assert.AreEqual(events[1].MaskGeneration, events[3].DisplayedGeneration);
+                group.Width = 3.36f; yield return null; Submit();
+                Assert.AreEqual(0, events[4].PendingJumpPasses);
+                Assert.IsFalse(events[4].Wide);
+            } finally { OutlineFeature.Rendered -= Capture; }
+        }
+        [UnityTest] public IEnumerator AsyncVisibleStagesAndPatchesRigidMotionWithoutGhosts() {
+            if (Environment.GetEnvironmentVariable("RISEON_OUTLINE_RENDERER") == "2D") Assert.Ignore("3D requires Universal Renderer.");
+            var material = Keep(new Material(Shader.Find("Universal Render Pipeline/Unlit")) { color = Color.blue });
+            var targets = new List<Renderer>();
+            for (int i = 0; i < 5; ++i) {
+                var cube = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+                cube.transform.position = i == 0 ? new Vector3(-1.5f, 1.8f, 0) : new Vector3(i % 2 == 0 ? 2.6f : -2.6f, i > 2 ? 2.5f : -2.5f, 0);
+                cube.transform.localScale = new Vector3(.28f, .5f, .2f);
+                var renderer = cube.GetComponent<Renderer>(); renderer.sharedMaterial = material; renderer.forceRenderingOff = true; targets.Add(renderer);
+            }
+            var obstacle = Keep(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            obstacle.transform.localScale = new Vector3(.16f, 2, .2f);
+            obstacle.GetComponent<Renderer>().sharedMaterial = material;
+            var group = Go("Async motion").AddComponent<Outline3DGroup>();
+            group.Camera = camera; group.Add(new RigidSource { Targets = targets }); group.Color = Color.white; group.Width = 4.32f;
+            group.ConservativeRoi = true; group.CacheMode = OutlineCacheMode.ExplicitRevision; group.Latency = OutlineLatency.Async;
+            var frames = new List<OutlineFeature.RenderDiagnostics>();
+            void Observe(Outline3DBase owner, OutlineFeature.RenderDiagnostics d) { if (owner == group) frames.Add(d); }
+            OutlineFeature.Rendered += Observe;
+            try {
+                yield return null; yield return null; yield return null;
+                Assert.GreaterOrEqual(frames.Count, 3);
+                if (!frames[0].Wide || frames[0].MaskFormat != Format.None) Assert.Ignore("Requires packed Visible offsets.");
+                for (int i = 0; i < 3; ++i) {
+                    Assert.AreEqual(i == 0, frames[i].MaskRebuilt);
+                    Assert.AreEqual(i == 2, frames[i].FieldRebuilt);
+                    Assert.AreEqual(i == 2 ? 1 : 2, frames[i].JumpPasses);
+                    Assert.AreEqual(i == 0 ? 3 : i == 1 ? 1 : 0, frames[i].PendingJumpPasses);
+                    Assert.AreEqual(frames[0].MaskGeneration, frames[i].MaskGeneration);
+                    Assert.IsFalse(frames[i].FieldHit);
+                }
+                var cold = Read("async-cold");
+                Assert.IsTrue(Array.Exists(cold, p => p.r > 120 && p.g > 120));
+                Assert.IsTrue(frames[0].DisplayedGeneration == 0 && frames[1].DisplayedGeneration == 0);
+                Assert.AreEqual(frames[2].MaskGeneration, frames[2].DisplayedGeneration);
+                var images = new List<Color32[]>();
+                void Pose(int i) {
+                    var sign = i < 5 ? 1 : -1;
+                    targets[0].transform.position = new Vector3(-1.5f + i * .035f, sign * (1.8f + i * .018f), 0);
+                    targets[0].transform.rotation = Quaternion.Euler(0, i * 7, i * 12);
+                    obstacle.transform.position = targets[0].transform.position + new Vector3(i % 2 == 0 ? .22f : -.12f, 0, -1);
+                }
+                var displayed = frames[2].MaskGeneration;
+                for (int i = 1; i <= 12; ++i) {
+                    Pose(i); yield return null;
+                    var d = frames[frames.Count - 1];
+                    int phase = (i - 1) % 3;
+                    Assert.AreEqual(phase == 0, d.MaskRebuilt);
+                    Assert.AreEqual(phase == 2, d.FieldRebuilt);
+                    Assert.AreEqual(phase == 2 ? 1 : 2, d.JumpPasses);
+                    Assert.AreEqual(phase, d.Frame - d.CaptureFrame);
+                    Assert.IsTrue(d.UsesSceneDepth && !d.FieldHit);
+                    if (phase == 2) {
+                        Assert.Greater(d.MaskGeneration, displayed);
+                        displayed = d.MaskGeneration;
+                    }
+                    Assert.AreEqual(displayed, d.DisplayedGeneration);
+                    if (i >= 4) Assert.Greater(d.UpdatedRegion.width, 0, "pose " + i);
+                    images.Add(Read("async-update-" + i));
+                }
+                // The two latest uncaptured poses coalesce. Catch up after motion stops.
+                yield return null; yield return null; yield return null;
+                Assert.IsTrue(frames[frames.Count - 1].FieldRebuilt);
+                var settled = Read("async-settled");
+                yield return null; Assert.IsTrue(frames[frames.Count - 1].FieldHit);
+                ++group.ExplicitRevision; yield return null;
+                Assert.AreEqual(0, frames[frames.Count - 1].UpdatedRegion.width);
+                Assert.AreEqual(3, frames[frames.Count - 1].PendingJumpPasses);
+                group.Latency = OutlineLatency.Immediate; yield return null;
+                Assert.IsTrue(frames[frames.Count - 1].FieldRebuilt);
+                Equal(settled, Read("async-forced"), "async-forced");
+                group.CacheMode = OutlineCacheMode.EveryRender; group.ConservativeRoi = false;
+                var target = targets[0].transform;
+                void Initial() { target.position = new Vector3(-1.5f, 1.8f, 0); target.rotation = Quaternion.identity; }
+                Initial(); obstacle.transform.position = Vector3.zero; yield return null;
+                Equal(cold, Read("async-cold-reference"), "async-cold");
+                for (int i = 1; i <= 12; ++i) {
+                    // Match the published mask pose while leaving the occluder at the current frame.
+                    Pose(i); var live = obstacle.transform.position;
+                    if (i < 3) Initial(); else Pose(i / 3 * 3 - 2);
+                    obstacle.transform.position = live; yield return null;
+                    Equal(images[i - 1], Read("async-reference-" + i), "async-motion-" + i);
+                }
+                Pose(12); yield return null;
+                Equal(settled, Read("async-settled-reference"), "async-settled");
+                group.CacheMode = OutlineCacheMode.ExplicitRevision; group.Latency = OutlineLatency.Async;
+                yield return null;
+                Assert.Greater(frames[frames.Count - 1].PendingJumpPasses, 0);
+                var handles = CapturedHandles(ActiveOutlineFeature());
+                Assert.GreaterOrEqual(handles.Length, 3);
+                for (int i = 0; i < 3; ++i) {
+                    camera.transform.position += new Vector3(.11f, .1f, 0); yield return null;
+                    var panned = frames[frames.Count - 1];
+                    Assert.IsTrue(panned.FieldRebuilt && panned.PendingJumpPasses == 0);
+                    Assert.AreEqual(panned.Frame, panned.DisplayedCaptureFrame);
+                }
+                Assert.IsTrue(Array.TrueForAll(handles, h => h.rt == null || !h.rt.IsCreated()));
+                camera.targetTexture = output = Keep(new RenderTexture(480, 640, 24, RenderTextureFormat.ARGB32));
+                output.Create(); yield return null;
+                var resized = frames[frames.Count - 1];
+                Assert.IsTrue(resized.FieldRebuilt && resized.Width == 480 && resized.Height == 640);
+                group.enabled = false; yield return null; group.enabled = true; yield return null;
+                Assert.Greater(frames[frames.Count - 1].PendingJumpPasses, 0);
+                var pendingHandles = CapturedHandles(ActiveOutlineFeature());
+                Assert.GreaterOrEqual(pendingHandles.Length, 3);
+                group.Dispose(); yield return null; yield return null;
+                Assert.IsTrue(Array.TrueForAll(pendingHandles, h => h.rt == null || !h.rt.IsCreated()));
+                Assert.IsFalse(group.TryGetRenderDiagnostics(out _));
+            } finally { OutlineFeature.Rendered -= Observe; }
+        }
         private sealed class ClippedSource : IOutline3DSource {
             internal Mesh Mesh;
             internal Texture Texture;
@@ -386,11 +546,14 @@ namespace RiseOn.Outline.RenderTests {
             var caches = (IDictionary)pass.GetType().GetField("caches", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(pass);
             var result = new List<RTHandle>();
             foreach (DictionaryEntry pair in caches) {
-                var storage = pair.Value.GetType().GetField("storage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(pair.Value);
-                foreach (var name in new[] {"mask", "depth", "field"}) {
-                    if (kind != null && name != kind) continue;
-                    var handle = (RTHandle)storage.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(storage);
-                    if (handle != null) result.Add(handle);
+                foreach (var slot in new[] {"storage", "next"}) {
+                    var storage = pair.Value.GetType().GetField(slot, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(pair.Value);
+                    if (storage == null) continue;
+                    foreach (var name in new[] {"mask", "depth", "field", "intermediate"}) {
+                        if (kind != null && name != kind) continue;
+                        var handle = (RTHandle)storage.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(storage);
+                        if (handle != null) result.Add(handle);
+                    }
                 }
             }
             return result.ToArray();

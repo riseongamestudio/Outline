@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.0] - 2026-12-22
+
+- Add opt-in Async latency to cached Visible 3D groups on the packed wide path. Split five jumps over three rendered frames and publish depth and offsets together.
+- Recompute local field regions for rigid motion, retain live occlusion and report pending work and displayed capture age.
+- Test continuous motion, repeated renders, lost checkpoints, changing cameras, resize and disposal.
+
 ## [1.0.15] - 2026-12-22
 
 - Check the jump neighbourhood once for interior pixels during wide outline rebuilds. Preserve per-sample clipping at work and texture boundaries, the original seed order and both live depth tests.
