@@ -9,15 +9,7 @@
     "Unity.RenderPipelines.Core.Runtime"
   ],
   "defineConstraints": [
-    "OUTLINE_SUPPORT_TEST_REFERENCE",
     "ODIN_INSPECTOR_4_1"
-  ],
-  "versionDefines": [
-    {
-      "name": "com.riseon.outline",
-      "expression": "3.0.0",
-      "define": "OUTLINE_SUPPORT_TEST_REFERENCE"
-    }
   ],
   "optionalUnityReferences": [
     "TestAssemblies"

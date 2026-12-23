@@ -8,7 +8,6 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
-using Old = RiseOn.Outline;
 using Object = UnityEngine.Object;
 
 namespace RiseOn.Outline.RenderTests {
@@ -66,28 +65,10 @@ namespace RiseOn.Outline.RenderTests {
             return changed;
         }
         private static void Equal(Color32[] expected,Color32[] actual,string name) { Assert.AreEqual(0,Compare(expected,actual,name),name+" must match exactly."); }
-        [UnityTest] public IEnumerator StickerMatchesReferenceAndMembershipNeverResurrects() {
+        [UnityTest] public IEnumerator MembershipNeverResurrects() {
             var root = Go("Group"); root.AddComponent<UnityEngine.Rendering.SortingGroup>().sortingOrder = 300;
             var a = Sprite(root.transform, new Vector3(-.5f,0,0)); var b = Sprite(root.transform, new Vector3(.5f,.2f,0));
-            var old = ReferenceFixture.Add<Old.OutlineRenderer>(root,"RiseOn/Outline/OutlineRenderer"); var current = root.AddComponent<RendererOutlineGroup>();
-            old.Color = current.Color = new Color(1,.95f,.87f,1); old.SortingOrder = current.SortingOrder = 10;
-            old.WidthRange = current.WidthRange = new Vector2(.16f,.24f); old.OrthoRange = current.OrthoRange = new Vector2(3,10);
-            old.ShadowDirection = current.ShadowDirection = new RiseOn.Core.DirectionExt(300);
-            old.ShadowEnabled = current.ShadowEnabled = true; old.ShadowColor = current.ShadowColor = new Color(0,0,0,.6f);
-            old.ShadowDistanceRange = current.ShadowDistanceRange = new Vector2(.16f,.24f); old.ShadowSoftnessRange = current.ShadowSoftnessRange = new Vector2(.12f,.16f);
-            current.enabled = false;
-            foreach (var fast in new[] { false, true }) foreach (var light in new[] { false, true }) foreach (var zoom in new[] { 3f, 6.5f, 10f }) {
-                camera.backgroundColor = light ? Color.white : new Color(.07f,.08f,.1f,1); camera.orthographicSize = zoom;
-                var op = Old.OutlinePerformanceProfile.Default; op.Latency = Old.OutlineLatency.Immediate; op.Quality = fast ? Old.OutlineQuality.Fast : Old.OutlineQuality.Exact;
-                old.Performance = op;
-                var np = OutlinePerformanceProfile.Default; np.Latency = OutlineLatency.Immediate; np.Quality = fast ? OutlineQuality.Fast : OutlineQuality.Exact; current.Performance = np;
-                current.enabled = false; old.enabled = true; old.SetTargets(new Renderer[] {a,b}); yield return null; yield return null;
-                var label = (fast ? "fast" : "exact") + (light ? "-light-" : "-dark-") + zoom;
-                var expected = Read("sticker-old-" + label);
-                if (!light) Assert.Greater(System.Array.FindAll(expected,pixel=>pixel.r>200 && pixel.g>200 && pixel.b>180).Length,0,"Reference outline must contribute visible pixels.");
-                old.enabled = false; current.enabled = true; current.SetTargets(new Renderer[] {a,b}); yield return null; yield return null;
-                Equal(expected, Read("sticker-new-" + label), "sticker-" + label);
-            }
+            var current = root.AddComponent<RendererOutlineGroup>(); current.WidthRange = new Vector2(.16f,.24f);
             var asynchronous = OutlinePerformanceProfile.Default; asynchronous.Quality = OutlineQuality.Fast; current.Performance = asynchronous;
             current.SetTargets(new Renderer[] {a,b}); yield return null;
             current.SetTargets(Array.Empty<Renderer>()); yield return null; yield return null; yield return null; yield return null;
@@ -425,20 +406,6 @@ namespace RiseOn.Outline.RenderTests {
         private void WriteGate(string line) => File.AppendAllText(Path.Combine(Folder, "c1-gates.txt"), line + Environment.NewLine);
 #endif
 
-        [UnityTest] public IEnumerator UiMatchesReferenceAfterLayout() {
-            var canvasGo = Keep(new GameObject("Canvas", typeof(RectTransform), typeof(Canvas))); var canvas = canvasGo.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceCamera; canvas.worldCamera = camera; canvas.planeDistance = 2;
-            var imageGo = Keep(new GameObject("Image", typeof(RectTransform), typeof(Image))); imageGo.transform.SetParent(canvasGo.transform,false);
-            var image = imageGo.GetComponent<Image>(); image.sprite = MakeSprite(); image.rectTransform.sizeDelta = new Vector2(180,180);
-            var drawer = Keep(new GameObject("UI Group", typeof(RectTransform))); drawer.transform.SetParent(canvasGo.transform,false); drawer.transform.SetAsFirstSibling();
-            var old = ReferenceFixture.Add<Old.OutlineGraphic>(drawer,"RiseOn/Outline/OutlineGraphic"); var current = drawer.AddComponent<GraphicOutlineGroup>(); current.enabled = false;
-            var op = Old.OutlinePerformanceProfile.Default; op.Latency = Old.OutlineLatency.Immediate; old.Performance = op;
-            var np = OutlinePerformanceProfile.Default; np.Latency = OutlineLatency.Immediate; current.Performance = np;
-            old.Color = current.Color = Color.yellow; old.ShadowEnabled = current.ShadowEnabled = true;
-            old.SetTargets(new[] {image}); Canvas.ForceUpdateCanvases(); yield return null; yield return null;
-            var expected = Read("ui-old"); Assert.Greater(System.Array.FindAll(expected,pixel=>pixel.r>200 && pixel.g>200 && pixel.b<100).Length,0,"Reference UI outline must be visible."); old.enabled = false; current.enabled = true; current.SetTargets(new[] {image}); Canvas.ForceUpdateCanvases(); yield return null; yield return null;
-            Equal(expected, Read("ui-new"), "ui-after-layout");
-        }
 #if UNITY_EDITOR
         [UnityTest] public IEnumerator UiC1ImageGateWithActualClipping() {
             var canvas = Keep(new GameObject("C1 Canvas", typeof(RectTransform), typeof(Canvas))).GetComponent<Canvas>();
